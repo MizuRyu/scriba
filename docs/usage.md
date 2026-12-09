@@ -18,7 +18,7 @@ scriba setup-model
 2. **会議アプリのスピーカーを複数出力装置にする。** Teams なら「設定 > デバイス > スピーカー」。会議アプリはシステム既定ではなくアプリ内で選んだデバイスへ出力するため、ここが物理デバイスのままだと相手の声が BlackHole に届かない
 3. 録音中だけ、scriba が OS の出力を複数出力装置へ切り替え、停止時に元へ戻す（イヤフォンの抜き差しに OS が追従できるように、普段は物理デバイスのままにしておく）
 
-Haas と発話検出用の Silero VAD は端末内で動く。`setup-model` は固定版 speech.cpp と重み（約353 MB）を取得・検証する。初回の文字起こしでも自動取得する。ffmpeg は従来の mlx-whisper に必要で、録音開始時にも存在を確認する。
+Haas と発話検出用の Silero VAD は端末内で動く。`setup-model` は固定版 speech.cpp と `model` の重み（Haas は約353 MB、Cohere 2B は約1.22 GB、Nano は約267 MB）を取得・検証する。初回の文字起こしでも自動取得する。ffmpeg は従来の mlx-whisper に必要で、録音開始時にも存在を確認する。
 
 ## コマンド
 
@@ -194,7 +194,7 @@ export_subdir = "transcript/{project}"   # 既定
 | `chunk_duration` | `120` | チャンク長（秒） |
 | `sample_rate` | `16000` | サンプリングレート（開けないデバイスは 48000 で録る） |
 | `mode` | `live` | `live`（逐次）\| `record-only` |
-| `model` | `haas-ja-v1.0:q4_k` | `haas-` で始まる名前は speech.cpp、それ以外は従来の mlx-whisper のモデル |
+| `model` | `haas-ja-v1.0:q4_k` | `haas-` か `cohere-transcribe-` で始まる名前は speech.cpp、それ以外は従来の mlx-whisper のモデル。Cohere は `cohere-transcribe-2.0:q4_k`（2B）か `cohere-transcribe-2.0-nano:q4_k`（Nano） |
 | `language` | `ja` | 文字起こしの言語 |
 | `transcribe_on_stop` | `true` | record-only の stop 時にまとめて文字起こしする |
 | `capture_mic` | `false` | マイクを併録して 2 トラックにする |
@@ -259,7 +259,7 @@ Haas の用語には `word: Haas=ハース` の形で読みも指定できる。
         └── yymmdd_hhmm[_会議名].txt   # combined（話者ラベル付きの最終テキスト）
 ```
 
-Haas / Silero の重みは speech.cpp のキャッシュ（macOS は `~/Library/Caches/speech.cpp/models`）に置く。`SPEECH_MODEL_DIR` で変更できる。Whisper を使う既存設定は `model` をそのまま保てば引き続き動く。
+Haas / Cohere / Silero の重みは speech.cpp のキャッシュ（macOS は `~/Library/Caches/speech.cpp/models`）に置く。`SPEECH_MODEL_DIR` で変更できる。Whisper を使う既存設定は `model` をそのまま保てば引き続き動く。
 
 録音・文字起こし・ログはすべて端末内に置く。外部へ送るのは、`calendar_path` に URL を設定したときの ics の取得と、初回のモデル・依存の取得だけ。
 

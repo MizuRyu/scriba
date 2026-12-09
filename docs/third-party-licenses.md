@@ -17,8 +17,9 @@ scriba はサードパーティのコードを同梱しません。以下は実�
 
 | ソフトウェア | ライセンス | 用途 |
 |---|---|---|
-| [speech.cpp](https://github.com/nyosegawa/speech.cpp) | MIT | Haas / Silero VAD（固定版の実行ファイルを初回取得） |
+| [speech.cpp](https://github.com/nyosegawa/speech.cpp) | MIT | Haas / Cohere Transcribe / Silero VAD（固定版の実行ファイルを初回取得） |
 | [Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0)（[GGUF](https://huggingface.co/sakasegawa/Haas-ja-v1.0-GGUF)） | Apache-2.0 | 日本語の文字起こし（既定は Q4_K） |
+| [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)（[GGUF](https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF)）、[Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)（[GGUF](https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF)） | Apache-2.0 | 文字起こし（`model` で選んだときだけ取得） |
 | [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) | MIT | 文字起こし（`uvx` で実行） |
 | Whisper のモデル（[mlx-community](https://huggingface.co/mlx-community)） | MIT（OpenAI Whisper） | 文字起こし |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | MIT | 発話区間（Haas は speech.cpp、Whisper は `uv run --with` で実行） |

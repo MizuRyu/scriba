@@ -101,7 +101,7 @@ macOS通知で「会議アプリのスピーカーが複数出力装置か確認
 
 ### 設定項目
 - `mode`: デフォルトモード（デフォルト: `live`）
-- `model`: 認識モデル（デフォルト: `haas-ja-v1.0:q4_k`）。`haas-` で始まる名前は speech.cpp、それ以外は従来の mlx-whisper に渡す
+- `model`: 認識モデル（デフォルト: `haas-ja-v1.0:q4_k`）。`haas-` か `cohere-transcribe-` で始まる名前は speech.cpp、それ以外は従来の mlx-whisper に渡す
 - `language`: 言語（デフォルト: `ja`）
 - `transcribe_on_stop`: record-onlyモードでstop時に自動文字起こし（デフォルト: `true`）
 - `capture_mic`: liveでマイクも併録し[自分]/[相手]を分離（デフォルト: `false`。上記の制約に注意）
@@ -228,7 +228,7 @@ replacements:         # 文字起こし後の置換
   設計ショー: 設計書
 ```
 
-Haas は Silero VAD で最大12秒の発話区間に分ける。用語ヒントと認識時刻は speech.cpp では併用できないため、用語ありでは発話区間の時刻を保存する。用語なしでは `--timestamps` の認識時刻を保存する。`scriba setup-model` で実行ファイルと重みを事前取得できる。
+Haas は Silero VAD で最大12秒の発話区間に分ける。用語ヒントと認識時刻は speech.cpp では併用できないため、用語ありでは発話区間の時刻を保存する。用語なしでは `--timestamps` の認識時刻を保存する。Cohere は用語ヒントを使わず、区間が上限に達するか時刻を付けられないときは発話区間ごとに認識し直して区間の時刻を保存する（[ADR-008](../adr/008-cohere-transcribe-option.md)）。`scriba setup-model` で実行ファイルと重みを事前取得できる。
 
 停止後に処理できないチャンクが残ったワーカーは終了する。stop は完了通知と自動転送をせず、元音声を残して `scriba transcribe` を案内する。
 

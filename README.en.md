@@ -67,7 +67,7 @@ An Apple Silicon Mac with macOS 14.2 or later. Japanese meetings are the primary
 
 ## Speech recognition models
 
-The default is Haas-ja-v1.0 Q4_K (speech.cpp). Set `model` to a Whisper model name to use mlx-whisper instead.
+The default is Haas-ja-v1.0 Q4_K (speech.cpp). Set `model` to `cohere-transcribe-2.0:q4_k` or `cohere-transcribe-2.0-nano:q4_k` to use Cohere Transcribe 2.0, or to a Whisper model name to use mlx-whisper.
 
 | Model | Time for 120 s of audio | Peak memory |
 |---|---:|---:|

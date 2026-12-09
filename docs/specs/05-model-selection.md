@@ -6,6 +6,18 @@
 
 Haas の長い音声は Silero VAD で最大12秒の発話区間に分ける。用語ヒントを使う場合は区間の時刻、使わない場合は認識のセグメント時刻を保存する。
 
+`model` に次の名前を書くと、同じ speech.cpp と Silero VAD で Cohere Transcribe 2.0 を使う。既定にしない理由と制約は [ADR-008](../adr/008-cohere-transcribe-option.md)。
+
+| `model` | 重み | asr-ja-bench の CER | 120 秒の mic チャンクの処理時間 | ピークメモリ |
+|---|---:|---:|---:|---:|
+| `haas-ja-v1.0:q4_k`（既定） | 0.35 GB | 6.16% | 0.83 秒 | 580 MiB |
+| `cohere-transcribe-2.0-nano:q4_k` | 0.27 GB | 8.76% | 1.20 秒 | 535 MiB |
+| `cohere-transcribe-2.0:q4_k` | 1.22 GB | 5.77% | 2.39 秒 | 1,484 MiB |
+
+CER は speech.cpp のモデル文書の値。処理時間とピークメモリは Apple M5 Max で同じチャンクを 3 回処理した中央値で、モデルの読み込みと発話検出を含む。会議音声での精度は比べていない。
+
+Cohere は句読点を多く書き、セグメントを文ごとに区切る。用語ヒント（`keywords`）は使えないため、表記は辞書の置換でそろえる。
+
 `model = "mlx-community/whisper-large-v3-turbo"` など従来のモデル名を設定すれば mlx-whisper を使う。
 
 ## 旧モデルの調査と採用記録

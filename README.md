@@ -72,7 +72,7 @@ macOS 14.2 以降の Apple Silicon Mac。日本語の会議を主に想定して
 
 ## 音声認識モデル
 
-既定は Haas-ja-v1.0 の Q4_K 版（speech.cpp）です。`model` に Whisper 系の名前を書けば、従来の mlx-whisper も使えます。
+既定は Haas-ja-v1.0 の Q4_K 版（speech.cpp）です。`model` に `cohere-transcribe-2.0:q4_k` か `cohere-transcribe-2.0-nano:q4_k` を書けば Cohere Transcribe 2.0 を、Whisper 系の名前を書けば従来の mlx-whisper を使えます。
 
 | モデル | 120 秒の音声の処理時間 | ピークメモリ |
 |---|---:|---:|

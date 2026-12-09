@@ -19,7 +19,7 @@ src/scriba/
     autostop.py       自動停止に使う mic の発話判定
   transcription/    文字起こし
     transcriber.py    Haas / mlx-whisper の呼び出し、トラックのマージ、combined のファイル名
-    haas.py           speech.cpp の取得・検証、Haas の認識と発話検出
+    haas.py           speech.cpp の取得・検証、Haas と Cohere Transcribe の認識と発話検出
     dictionary.py     辞書（initial-prompt、置換、フィルタ）
     vad.py            mic トラックの発話区間（Silero VAD）
     worker.py         live モードの逐次文字起こし

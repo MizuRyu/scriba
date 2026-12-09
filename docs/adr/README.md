@@ -11,3 +11,4 @@
 | [005](005-system-track-name.md) | 相手側のトラックを system と呼ぶ（旧名 teams も読む） |
 | [006](006-haas-default.md) | Haas Q4_K を既定にし、speech.cpp の別プロセスで認識する |
 | [007](007-listen-resident.md) | 常時録音を会議の録音とは別の常駐プロセスにする |
+| [008](008-cohere-transcribe-option.md) | Cohere Transcribe 2.0 を設定で選べるようにし、speech.cpp を 0.14.0 に上げる |
