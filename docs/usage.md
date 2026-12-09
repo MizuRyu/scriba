@@ -243,7 +243,7 @@ Haas の用語には `word: Haas=ハース` の形で読みも指定できる。
 {base_dir}/
 ├── config.toml
 ├── dict.yaml
-├── models/speech-0.10.0/         # 検証済みの実行ファイルと共有ライブラリ
+├── models/speech-0.14.0/         # 検証済みの実行ファイルと共有ライブラリ
 ├── state.json                   # 録音中の状態
 ├── watch.json                   # 自動録音の常駐プロセス
 ├── listen.json                  # 常時録音の常駐プロセス

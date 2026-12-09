@@ -113,4 +113,4 @@ Python 3.11+。依存は uv が管理する。録音、ワーカー、自動録�
 
 ## モデルの実行
 
-Haas と Silero VAD は speech.cpp の別プロセスで呼ぶ。実行ファイルは `{base_dir}/models/speech-0.10.0/`、重みは speech.cpp のキャッシュに置く。従来の Whisper を指定した場合は `uvx` / `uv run --with` を使う。モデルを常駐させない判断は [ADR-003](../adr/003-heavy-deps-in-subprocess.md)、Haas の取得と発話区間の扱いは [ADR-006](../adr/006-haas-default.md)。
+Haas と Silero VAD は speech.cpp の別プロセスで呼ぶ。実行ファイルは `{base_dir}/models/speech-0.14.0/`、重みは speech.cpp のキャッシュに置く。従来の Whisper を指定した場合は `uvx` / `uv run --with` を使う。モデルを常駐させない判断は [ADR-003](../adr/003-heavy-deps-in-subprocess.md)、Haas の取得と発話区間の扱いは [ADR-006](../adr/006-haas-default.md)。

@@ -10,15 +10,15 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "0.10.0"
+VERSION = "0.14.0"
 RUNTIME_URL = (
     f"https://github.com/nyosegawa/speech.cpp/releases/download/v{VERSION}/"
     f"speech-{VERSION}-macos-arm64-metal.zip"
 )
-ARCHIVE_SHA256 = "4f48ac4aefe65a00e2724e94749f01f7993de6190998c49bb347662f96f7af6d"
+ARCHIVE_SHA256 = "b1b75241d7a925b65568080520bf488e3c2664afb475ee92a6d1af0ed5c16a88"
 RUNTIME_FILES = {
-    "speech": "f344cf59d72b5f91f5838df68c37cae739f80ae0b4f141bc553a81ffde9547bd",
-    "libspeech.4.dylib": "e3fac058886bc215cb237a6745fced4d1555263808569998a42478fc889d85b6",
+    "speech": "f62cd915392e57017a4155a9786c11b486a8f66a23c4c9398045ac79c9c35605",
+    "libspeech.4.dylib": "5dfbcfe18c87154934213d65d8c1a5cb11b7a6e5c596e25c100f1bdc25d8454b",
 }
 
 
