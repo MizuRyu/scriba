@@ -30,7 +30,7 @@ def main() -> None:
     p_tr.add_argument("session", nargs="?", help="セッションID（省略時は--allが必要）")
     p_tr.add_argument("--all", action="store_true", help="全未処理セッションを処理")
 
-    sub.add_parser("setup-model", help="Haas の実行ファイルとモデルを事前に取得・検証")
+    sub.add_parser("setup-model", help="speech.cpp の実行ファイルと設定中のモデルを事前に取得・検証")
 
     p_merge = sub.add_parser("merge", help="combined を再生成（辞書・フィルタ・--until を再適用）")
     p_merge.add_argument("session", help="セッションID")
@@ -153,8 +153,8 @@ def _listen(cfg, action: str) -> None:
 
 def _dispatch(args, cfg) -> None:
     if args.command == "setup-model":
-        if not cfg.model.startswith("haas-"):
-            raise haas.HaasError("setup-model は Haas 用です。model に haas-ja-v1.0:q4_k を指定してください")
+        if not haas.recognizes(cfg.model):
+            raise haas.HaasError("setup-model は speech.cpp のモデル用です。model に haas-ja-v1.0:q4_k などを指定してください")
         haas.setup(cfg.base_dir, cfg.model)
         print(f"モデルを準備しました: {cfg.model}")
 

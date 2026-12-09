@@ -86,7 +86,7 @@ class Dictionary:
 
     def build_prompt(self, model: str = "") -> str:
         words = [t["word"] for t in self.terms if t.get("priority") == "high"]
-        if not words:
+        if not words or model.startswith("cohere-transcribe-"):
             return ""
         if model.startswith("haas-"):
             return "\n".join(words)
@@ -150,6 +150,8 @@ def validate_prompt(prompt: str, model: str = "") -> tuple[str, str]:
     """(判定, メッセージ)。判定: ok | warn | block"""
     if model.startswith("haas-"):
         return "ok", f"Haas の認識ヒント: {len(prompt.splitlines())}語"
+    if model.startswith("cohere-transcribe-"):
+        return "ok", "Cohere は認識ヒントを使いません。表記は置換でそろえます"
     n = len(prompt)
     if n == 0:
         return "ok", "initial-prompt なし（priority: high の用語が未登録）"

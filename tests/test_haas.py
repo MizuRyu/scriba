@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from scriba import cli
-from scriba.transcription import haas, transcriber
+from scriba.transcription import dictionary, haas, transcriber
 
 
 def _wav(path):
@@ -149,3 +149,121 @@ def test_setup_model_cli_uses_configured_model(tmp_path, monkeypatch, capsys):
     cli.main()
     assert calls == [(tmp_path, "haas-ja-v1.0:q4_k")]
     assert "haas-ja-v1.0:q4_k" in capsys.readouterr().out
+
+
+def _cohere(cfg):
+    cfg.model = "cohere-transcribe-2.0:q4_k"
+    cfg.dictionary_path.write_text("terms:\n  - word: ACME\n    priority: high\n")
+
+
+def _split_regions(args, count):
+    staging = Path(args[args.index("--split") + 1])
+    for i in range(count):
+        _wav(staging / f"region-{i}.wav")
+    return json.dumps({"regions": [{"start": 10 * i, "end": 10 * i + 5} for i in range(count)]})
+
+
+def test_cohere_chunk_keeps_asr_times_without_keywords(cfg, monkeypatch):
+    _cohere(cfg)
+    wav = _wav(cfg.session_dir("cohere") / "chunks" / "system_000.wav")
+    calls = []
+
+    def recognize(base, *args):
+        calls.append(args)
+        return '{"stop":"complete","text":"発言。","segments":[{"start":0,"end":1,"text":"発言。"}]}'
+
+    monkeypatch.setattr(haas, "_run", recognize)
+    transcriber.transcribe_chunk(cfg, "cohere", wav)
+    assert len(calls) == 1 and "--timestamps" in calls[0] and "--keywords" not in calls[0]
+    data = json.loads((cfg.session_dir("cohere") / "transcripts" / "system_000.json").read_text())
+    assert data["timestamp_source"] == "asr" and data["model"] == "cohere-transcribe-2.0:q4_k"
+
+
+@pytest.mark.parametrize("whole", [
+    '{"stop":"complete","text":"時刻なし","untimed":"too fast"}',
+    '{"stop":"model_limit","text":"反復","segments":[]}',
+])
+def test_cohere_retries_region_by_region_and_halves_a_limited_one(cfg, monkeypatch, whole):
+    _cohere(cfg)
+    wav = _wav(cfg.session_dir("cohere") / "chunks" / "system_000.wav")
+    asr_files = []
+
+    def recognize(base, *args):
+        if args[0] == "vad":
+            return _split_regions(args, 2)
+        if "--vad" in args:
+            return whole
+        files = [a for a in args if a.endswith(".wav")]
+        asr_files.append(len(files))
+        if len(asr_files) == 1:
+            return '{"stop":"complete","text":"前半"}\n{"stop":"model_limit","text":"ああああ"}'
+        return '{"stop":"complete","text":"後"}\n{"stop":"complete","text":"半"}'
+
+    monkeypatch.setattr(haas, "_run", recognize)
+    transcriber.transcribe_chunk(cfg, "cohere", wav)
+    data = json.loads((cfg.session_dir("cohere") / "transcripts" / "system_000.json").read_text())
+    assert asr_files == [2, 2]
+    assert data["timestamp_source"] == "vad"
+    assert [(s["start"], s["text"]) for s in data["segments"]] == [(0, "前半"), (10, "後半")]
+
+
+def test_cohere_region_still_limited_after_halving_remains_pending(cfg, monkeypatch):
+    _cohere(cfg)
+    wav = _wav(cfg.session_dir("cohere") / "chunks" / "system_000.wav")
+
+    def recognize(base, *args):
+        if args[0] == "vad":
+            return _split_regions(args, 1)
+        if "--vad" in args:
+            return '{"stop":"model_limit","text":"反復","segments":[]}'
+        return "\n".join('{"stop":"model_limit","text":"反復"}' for a in args if a.endswith(".wav"))
+
+    monkeypatch.setattr(haas, "_run", recognize)
+    with pytest.raises(haas.HaasError):
+        transcriber.transcribe_chunk(cfg, "cohere", wav)
+    assert transcriber.pending_chunks(cfg, "cohere") == [wav]
+
+
+def test_limited_recognition_exit_code_still_returns_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(haas, "prepare", lambda base: base / "speech")
+
+    def limited(*a, **kw):
+        raise subprocess.CalledProcessError(3, a[0], output='{"stop":"model_limit"}')
+
+    monkeypatch.setattr(subprocess, "run", limited)
+    assert haas._run(tmp_path, "asr", "x.wav") == '{"stop":"model_limit"}'
+
+
+def test_cohere_dictionary_has_no_recognition_hint():
+    dic = dictionary.Dictionary(terms=[{"word": "ACME", "priority": "high"}])
+    assert dic.build_prompt("cohere-transcribe-2.0-nano:q4_k") == ""
+    assert dictionary.validate_prompt("", "cohere-transcribe-2.0-nano:q4_k")[0] == "ok"
+
+
+def test_halves_of_an_english_region_keep_the_word_boundary(cfg, monkeypatch):
+    _cohere(cfg)
+    cfg.language = "en"
+    wav = _wav(cfg.session_dir("cohere") / "chunks" / "system_000.wav")
+
+    def recognize(base, *args):
+        if args[0] == "vad":
+            return _split_regions(args, 2)
+        if "--vad" in args:
+            return '{"stop":"model_limit","text":"","segments":[]}'
+        if args[-1].endswith("region-1-1.wav"):
+            return '{"stop":"complete","text":"Please"}\n{"stop":"complete","text":"continue."}'
+        return '{"stop":"complete","text":"Hello."}\n{"stop":"model_limit","text":"la la"}'
+
+    monkeypatch.setattr(haas, "_run", recognize)
+    transcriber.transcribe_chunk(cfg, "cohere", wav)
+    data = json.loads((cfg.session_dir("cohere") / "transcripts" / "system_000.json").read_text())
+    assert data["segments"][1]["text"] == "Please continue."
+    assert data["text"] == "Hello. Please continue."
+
+
+def test_null_recognition_without_keywords_remains_pending(cfg, monkeypatch):
+    wav = _wav(cfg.session_dir("retry") / "chunks" / "system_000.wav")
+    monkeypatch.setattr(haas, "_run", lambda base, *args: '{"regions":[]}' if args[0] == "vad" else "null")
+    with pytest.raises(haas.HaasError):
+        transcriber.transcribe_chunk(cfg, "retry", wav)
+    assert transcriber.pending_chunks(cfg, "retry") == [wav]

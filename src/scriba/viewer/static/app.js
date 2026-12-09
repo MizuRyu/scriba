@@ -97,10 +97,12 @@ function collectDict() {
 function onDictInput() {
   const words = [...document.querySelectorAll('.term-word')].map(i => i.value.trim()).filter(Boolean);
   const haas = DATA.model.startsWith('haas-');
-  const prompt = haas ? words.join('\n') : (words.length ? '会議の用語: ' + words.join('、') : '');
+  const cohere = DATA.model.startsWith('cohere-transcribe-');
+  const prompt = cohere ? '' : haas ? words.join('\n') : (words.length ? '会議の用語: ' + words.join('、') : '');
   const n = prompt.length;
   const st = document.getElementById('dict-prompt-status');
   document.getElementById('dict-prompt-preview').textContent = prompt;
+  if (cohere) { st.className = 'dict-status ok'; st.textContent = 'Cohere は認識ヒントを使いません。表記は置換でそろえます'; return; }
   if (haas) { st.className = 'dict-status ok'; st.textContent = `${words.length}語`; return; }
   if (n === 0) { st.className = 'dict-status ok'; st.textContent = ''; return; }
   if (n > 150) { st.className = 'dict-status block'; st.textContent = `${n}文字（上限超の恐れ、減らしてください）`; }

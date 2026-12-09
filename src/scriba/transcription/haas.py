@@ -1,4 +1,4 @@
-"""Haas のローカル認識。speech.cpp の固定版を検証して別プロセスで呼ぶ。"""
+"""Haas と Cohere Transcribe のローカル認識。speech.cpp の固定版を検証して別プロセスで呼ぶ。"""
 
 import hashlib
 import json
@@ -7,6 +7,7 @@ import platform
 import subprocess
 import tempfile
 import urllib.request
+import wave
 import zipfile
 from pathlib import Path
 
@@ -66,12 +67,27 @@ def prepare(base_dir: Path) -> Path:
     return root / "speech"
 
 
-def _run(base_dir: Path, *args: str) -> str:
+def recognizes(model: str) -> bool:
+    """speech.cpp で認識するモデルか。それ以外の名前は従来の mlx-whisper に渡す。"""
+    return model.startswith(("haas-", "cohere-transcribe-"))
+
+
+def takes_keywords(model: str) -> bool:
+    # Cohere は keywords を渡すと要求ごと拒否する。表記は辞書の置換でそろえる。
+    return model.startswith("haas-")
+
+
+def _run(base_dir: Path, *args: str, timeout: int = 900) -> str:
     executable = prepare(base_dir)
     try:
         result = subprocess.run(
-            [str(executable), *args], capture_output=True, text=True, check=True, timeout=900,
+            [str(executable), *args], capture_output=True, text=True, check=True, timeout=timeout,
         )
+    except subprocess.CalledProcessError as e:
+        # 3 は上限で止めた認識があったことを示し、全ファイルの結果は書かれている。扱いは stop で決める。
+        if e.returncode == 3:
+            return e.stdout
+        raise HaasError("Haas の処理に失敗しました。scriba setup-model と設定を確認してください") from e
     except (OSError, subprocess.SubprocessError) as e:
         # 上流の stderr に発話が混ざっても、通常の診断には出さない。
         raise HaasError("Haas の処理に失敗しました。scriba setup-model と設定を確認してください") from e
@@ -80,7 +96,8 @@ def _run(base_dir: Path, *args: str) -> str:
 
 def setup(base_dir: Path, model: str) -> None:
     """speech.cpp のカタログが固定した重みを取得・検証する。"""
-    _run(base_dir, "pull", model, "silero-vad")
+    # Cohere 2B は約1.2 GB ある。止まった取得は次回に続きから再開される。
+    _run(base_dir, "pull", model, "silero-vad", timeout=3600)
 
 
 def speech_intervals(base_dir: Path, wav: Path) -> list[list[float]]:
@@ -94,8 +111,40 @@ def speech_intervals(base_dir: Path, wav: Path) -> list[list[float]]:
         raise HaasError("Haas の発話検出結果が不正です") from e
 
 
-def _with_keywords(base_dir: Path, model: str, language: str, wav: Path, words: list[str]) -> dict:
-    # speech.cpp は keywords と timestamps を併用できない。発話区間の時刻を保持する。
+def _complete(result: dict) -> str:
+    if result["stop"] != "complete" or not isinstance(result["text"], str):
+        raise ValueError("incomplete recognition")
+    return result["text"]
+
+
+def _join(texts, language: str) -> str:
+    # speech.cpp の区間の連結と同じく、日本語と中国語は空白なしで、それ以外は空白でつなぐ。
+    return ("" if language in ("ja", "zh") else " ").join(texts)
+
+
+def _halves(base_dir: Path, asr: list[str], language: str, wav: Path) -> str:
+    """上限まで書いた区間を二分して 1 回だけ認識し直す。同じ音声は同じ反復をたどるため。"""
+    with wave.open(str(wav), "rb") as source:
+        params = source.getparams()
+        frames = source.readframes(params.nframes)
+    width = params.sampwidth * params.nchannels
+    middle = len(frames) // width // 2 * width
+    parts = []
+    for i, body in enumerate((frames[:middle], frames[middle:])):
+        part = wav.with_name(f"{wav.stem}-{i}.wav")
+        with wave.open(str(part), "wb") as out:
+            out.setparams(params)
+            out.writeframes(body)
+        parts.append(str(part))
+    lines = _run(base_dir, *asr, *parts).splitlines()
+    if len(lines) != len(parts):
+        raise ValueError("missing recognition results")
+    return _join((_complete(json.loads(line)) for line in lines), language)
+
+
+def _by_regions(base_dir: Path, model: str, language: str, wav: Path, words: list[str]) -> dict:
+    # 発話区間ごとに認識し、区間の時刻を保持する。speech.cpp は keywords と timestamps を併用できず、
+    # Cohere は区間が 1 つでも時刻を付けられないとファイル全体の時刻を捨てるため。
     with tempfile.TemporaryDirectory(dir=base_dir) as staging:
         raw = _run(
             base_dir, "vad", "silero-vad", "--format", "json", "--split", staging,
@@ -106,20 +155,20 @@ def _with_keywords(base_dir: Path, model: str, language: str, wav: Path, words: 
         files = sorted(Path(staging).glob("*.wav"))
         if len(files) != len(regions):
             raise ValueError("missing speech regions")
+        asr = ["asr", model, "--language", language, "--format", "json", "--threads", "4"]
+        if words:
+            asr += ["--keywords", "\n".join(words)]
         segments = []
         if files:
-            results = _run(
-                base_dir, "asr", model, "--language", language, "--format", "json", "--threads", "4",
-                "--keywords", "\n".join(words), *map(str, files),
-            ).splitlines()
+            results = _run(base_dir, *asr, *map(str, files)).splitlines()
             if len(results) != len(regions):
                 raise ValueError("missing recognition results")
-            for region, line in zip(regions, results):
+            for region, file, line in zip(regions, files, results):
                 result = json.loads(line)
-                if result["stop"] != "complete" or not isinstance(result["text"], str):
-                    raise ValueError("incomplete recognition")
-                segments.append({"start": region["start"], "end": region["end"], "text": result["text"]})
-        return {"stop": "complete", "text": "".join(s["text"] for s in segments), "segments": segments}
+                limited = result["stop"] == "model_limit"
+                text = _halves(base_dir, asr, language, file) if limited else _complete(result)
+                segments.append({"start": region["start"], "end": region["end"], "text": text})
+        return {"stop": "complete", "text": _join((s["text"] for s in segments), language), "segments": segments}
 
 
 def transcribe(base_dir: Path, model: str, language: str, wav: Path, words: list[str]) -> dict:
@@ -130,10 +179,14 @@ def transcribe(base_dir: Path, model: str, language: str, wav: Path, words: list
         "--max-speech-duration-s", "12",
     ]
     try:
-        if words:
-            data = _with_keywords(base_dir, model, language, wav, words)
-        else:
+        by_regions = bool(words)
+        if not by_regions:
             data = json.loads(_run(base_dir, *args, str(wav)))
+            # 区間が 1 つでも上限に達するとファイル全体の stop が model_limit になり、
+            # 時刻を付けられない区間が 1 つでもあると全時刻が捨てられる。区間ごとに認識し直す。
+            by_regions = data.get("stop") == "model_limit" or "untimed" in data
+        if by_regions:
+            data = _by_regions(base_dir, model, language, wav, words)
         if data.get("stop") != "complete" or not isinstance(data.get("text"), str):
             raise ValueError("incomplete recognition")
         segments = data.get("segments")
@@ -146,5 +199,5 @@ def transcribe(base_dir: Path, model: str, language: str, wav: Path, words: list
         raise HaasError("Haas の結果が不正です。音声を残したまま処理を中止しました") from e
     return {
         "text": data["text"], "segments": segments, "language": language, "model": model,
-        "timestamp_source": "vad" if words else "asr",
+        "timestamp_source": "vad" if by_regions else "asr",
     }

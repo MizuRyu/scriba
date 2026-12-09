@@ -99,8 +99,8 @@ def transcribe_chunk(cfg: Config, session_id: str, wav: Path) -> dict:
 
     t0 = time.time()
     speech = _has_speech(wav, out_dir, cfg)
-    if speech and cfg.model.startswith("haas-"):
-        words = [t["word"] for t in dic.terms if t.get("priority") == "high"]
+    if speech and haas.recognizes(cfg.model):
+        words = [t["word"] for t in dic.terms if t.get("priority") == "high"] if haas.takes_keywords(cfg.model) else []
         data = haas.transcribe(cfg.base_dir, cfg.model, cfg.language, wav, words)
         result = out_dir / f"{wav.stem}.json"
         tmp = result.with_suffix(".tmp")
@@ -250,7 +250,7 @@ def _has_speech(wav: Path, out_dir: Path, cfg: Config) -> bool:
     if not wav.stem.startswith("mic_"):
         return True
     try:
-        if cfg.model.startswith("haas-"):
+        if haas.recognizes(cfg.model):
             intervals = haas.speech_intervals(cfg.base_dir, wav)
         else:
             intervals = vad.speech_intervals(wav)

@@ -19,6 +19,11 @@ from scriba.config import Config
 _PKG_DIR = Path(__file__).parent
 STATIC_DIR = _PKG_DIR / "static"
 _TEMPLATES_DIR = _PKG_DIR / "templates"
+# speech.cpp のモデル名の接頭辞と、辞書の認識ヒント欄に出すエンジン名・説明
+_SPEECH_ENGINES = {
+    "haas-": ("haas", "Haasに渡す頻出語。読みを添えるときは「Haas=ハース」の形で入力します。"),
+    "cohere-transcribe-": ("cohere", "Cohere は認識ヒントを使いません。表記ゆれは置換でそろえます。"),
+}
 
 
 def _read_asset(path: Path) -> str:
@@ -322,11 +327,12 @@ def settings(cfg: Config) -> str:
 
     hint = "Whisperに事前に渡す頻出語。人名・プロジェクト名・専門用語など。上限あり（224トークン）。"
     engine_attr = ""
-    if cfg.model.startswith("haas-"):
-        hint = "Haasに渡す頻出語。読みを添えるときは「Haas=ハース」の形で入力します。"
+    engine = next((e for prefix, e in _SPEECH_ENGINES.items() if cfg.model.startswith(prefix)), None)
+    if engine:
+        name, hint = engine
         prompt_status_class = d["verdict"]
         prompt_status_text = d["message"]
-        engine_attr = ' data-engine="haas"'
+        engine_attr = f' data-engine="{name}"'
 
     dict_section = f"""\
     <div id="dict-editor"{engine_attr}>
