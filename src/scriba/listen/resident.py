@@ -224,8 +224,8 @@ def enable(cfg: Config) -> bool:
     cfg.logs_dir.mkdir(parents=True, exist_ok=True)
     log = open(cfg.logs_dir / "listen.log", "a")
     launch = uuid.uuid4().hex
-    # 残っているのは落ちた常駐の記録。新しい常駐がその pid を再利用すると、書き換えるまで status が前回の休止理由を読む
-    _pid_file(cfg).unlink(missing_ok=True)
+    # why not 起動前に listen.json を消す: listen on が重なると、先に起動した常駐の記録を消しうる。
+    # その後こちらの起動が失敗すると、先の常駐は status に出ず、listen off でも止められない
     proc = subprocess.Popen(
         [sys.executable, "-m", "scriba", "listen", "run"], stdout=log, stderr=log, start_new_session=True,
         env={**os.environ, LAUNCH_ENV: launch},
