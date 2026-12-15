@@ -1,8 +1,9 @@
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from scriba.config import Config, load
+from scriba.listen import resident
 from scriba.listen.backlog import Backlog
 from scriba.listen.resident import _close, pausing
 from scriba.listen.track import Track
@@ -183,3 +184,188 @@ def test_pause_hours_may_cross_midnight(tmp_path):
     assert pausing(cfg, datetime.fromisoformat("2026-01-05T05:59:00"), long, long) is True
     assert pausing(cfg, datetime.fromisoformat("2026-01-05T06:00:00"), long, long) is False
     assert pausing(cfg, datetime.fromisoformat("2026-01-05T21:59:00"), long, long) is False
+
+
+class _World:
+    """常駐のループが読む外界（時計、電源、キー入力、発話）を模擬し、入力を開閉した場面を記録する。
+
+    phases は (場面, 分, 変化) の列。変化は battery（電池で動いている）、typing（キーやマウスを触っている）、
+    speaking（話している。入力が開いている間だけ届く）を切り替える。
+    """
+
+    def __init__(self, monkeypatch, start: str):
+        self.started = datetime.fromisoformat(start)
+        self.mono = 0.0
+        self.phases: list = []
+        self.battery = self.typing = self.speaking = False
+        self.last_input = 0.0
+        self.track = None
+        self.log: list[tuple[str, str]] = []
+        self.phase = ""
+        world = self
+
+        class _Clock:
+            @staticmethod
+            def monotonic() -> float:
+                return world.mono
+
+        class _Now:
+            @staticmethod
+            def now() -> datetime:
+                return world.started + timedelta(seconds=world.mono)
+
+        class _Detect:
+            default_input_device = staticmethod(lambda: 1)
+            on_battery = staticmethod(lambda: world.battery)
+            input_idle_seconds = staticmethod(lambda: world.mono - world.last_input)
+            mic_in_use = staticmethod(lambda apps: False)
+
+        class _Backlog:
+            def __init__(self, cfg):
+                self.spoke_at = world.mono
+
+            def add(self, session_id):
+                pass
+
+            def step(self, recording, busy):
+                if world.speaking and world.track:
+                    self.spoke_at = world.mono
+                return False
+
+        class _Track:
+            session_id, recording = "s", None
+
+            def __init__(self):
+                self.heard_at = world.mono
+
+            def close(self):
+                world.track = None
+                world.log.append((world.phase, "close"))
+
+        def _open(cfg):
+            world.track = _Track()
+            world.log.append((world.phase, "open"))
+            return world.track
+
+        class _Stop:
+            def set(self):
+                pass
+
+            def is_set(self) -> bool:
+                return world.phase == "終了"
+
+            def wait(self, sec: float) -> None:
+                world.mono += sec
+                world._enter_due_phases()
+                if world.typing:
+                    world.last_input = world.mono
+                if world.track:
+                    world.track.heard_at = world.mono  # 音声は途切れず届いている
+
+        monkeypatch.setattr(resident, "time", _Clock)
+        monkeypatch.setattr(resident, "datetime", _Now)
+        monkeypatch.setattr(resident, "detect", _Detect)
+        monkeypatch.setattr(resident, "Backlog", _Backlog)
+        monkeypatch.setattr(resident, "_open", _open)
+        monkeypatch.setattr(resident.threading, "Event", _Stop)
+        monkeypatch.setattr(resident.signal, "signal", lambda *_: None)
+
+    def run(self, cfg: Config, phases: list[tuple[str, float, dict]]) -> list[tuple[str, str]]:
+        """phases を順に流し、(場面, open|close) の列を返す。終わりに常駐が入力を閉じる分は含めない。"""
+        self.phases, at = [], 0.0
+        for name, minutes, change in [*phases, ("終了", 0, {})]:
+            self.phases.append((at, name, change))
+            at += minutes * 60
+        self._enter_due_phases()
+        resident.run(cfg)
+        return [entry for entry in self.log if entry[0] != "終了"]
+
+    def _enter_due_phases(self) -> None:
+        while self.phases and self.phases[0][0] <= self.mono:
+            _, self.phase, change = self.phases.pop(0)
+            for key, value in change.items():
+                setattr(self, key, value)
+            if self.typing:
+                self.last_input = self.mono
+
+
+def test_battery_closes_the_input_and_power_reopens_it(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True)
+    world = _World(monkeypatch, "2026-01-05T14:00:00")
+
+    log = world.run(cfg, [
+        ("給電", 5, {"typing": True}),
+        ("電池", 10, {"battery": True}),
+        ("給電復帰", 10, {"battery": False}),
+        ("アイドル継続", 60, {"typing": False}),
+        ("発話再開", 10, {"speaking": True}),
+    ])
+
+    assert log == [("給電", "open"), ("電池", "close"), ("給電復帰", "open")]
+
+
+def test_battery_keeps_the_input_open_unless_the_setting_is_on(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path)  # listen_pause_on_battery は既定で無効
+    world = _World(monkeypatch, "2026-01-05T14:00:00")
+
+    log = world.run(cfg, [
+        ("給電", 5, {"typing": True}),
+        ("電池", 10, {"battery": True}),
+        ("給電復帰", 10, {"battery": False}),
+    ])
+
+    assert log == [("給電", "open")]
+
+
+def test_power_back_at_night_stays_closed_while_the_idle_pause_holds(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True, listen_pause_idle_min=30)
+    world = _World(monkeypatch, "2026-01-05T01:00:00")  # 既定の時間帯（0 時から 6 時）の中
+
+    log = world.run(cfg, [
+        ("電池", 40, {"battery": True}),  # 入力も発話も無いまま 30 分を超える
+        ("給電復帰", 10, {"battery": False}),
+        ("発話再開", 10, {"speaking": True}),  # 入力を閉じている間は発話が届かない
+        ("キー入力", 5, {"typing": True}),
+    ])
+
+    assert log == [("キー入力", "open")]
+
+
+def test_power_back_at_night_reopens_until_the_idle_pause_starts(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True, listen_pause_idle_min=30)
+    world = _World(monkeypatch, "2026-01-05T01:00:00")
+
+    log = world.run(cfg, [
+        ("給電", 5, {"typing": True}),
+        ("電池", 10, {"battery": True, "typing": False}),
+        ("給電復帰", 10, {"battery": False}),  # 入力も発話も無いのはまだ 20 分
+        ("アイドル継続", 30, {}),
+        ("発話再開", 10, {"speaking": True}),
+    ])
+
+    assert log == [("給電", "open"), ("電池", "close"), ("給電復帰", "open"), ("アイドル継続", "close")]
+
+
+def test_speech_keeps_the_input_open_at_night_without_typing(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True, listen_pause_idle_min=30)
+    world = _World(monkeypatch, "2026-01-05T01:00:00")
+
+    log = world.run(cfg, [
+        ("給電", 5, {"typing": True}),
+        ("発話", 60, {"typing": False, "speaking": True}),
+    ])
+
+    assert log == [("給電", "open")]
+
+
+def test_power_back_at_night_reopens_when_the_pause_hours_end(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True, listen_pause_idle_min=30)
+    world = _World(monkeypatch, "2026-01-05T05:00:00")
+
+    log = world.run(cfg, [
+        ("電池", 40, {"battery": True}),
+        ("給電復帰", 20, {"battery": False}),  # 6 時に時間帯が終わる
+        ("朝", 5, {}),
+    ])
+
+    assert log == [("朝", "open")]
