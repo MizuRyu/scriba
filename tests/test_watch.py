@@ -1,9 +1,7 @@
-import io
+import os
 import re
-import signal
-from contextlib import redirect_stdout
-
-import pytest
+import subprocess
+import sys
 
 from scriba.meeting import watch
 from scriba.meeting.watch import Detector
@@ -64,31 +62,69 @@ def test_recording_outside_meeting_is_left_alone():
     assert _run(d, [(0, False, "m1"), (100, False, "m1")]) == []
 
 
-def _run_watch(cfg, monkeypatch, then):
-    """watch の常駐を 1 周だけ回し、待つところで then を呼ぶ。ログに出た行を返す。"""
-    handlers = {}
-    monkeypatch.setattr(watch.signal, "signal", lambda sig, handler: handlers.__setitem__(sig, handler))
-    monkeypatch.setattr(watch.detect, "mic_in_use", lambda apps: False)
-    monkeypatch.setattr(watch.recorder, "load_state", lambda cfg: None)
-    monkeypatch.setattr(watch.time, "sleep", lambda sec: then(handlers))
-    out = io.StringIO()
-    with redirect_stdout(out), pytest.raises(BaseException) as ended:
-        watch.run(cfg)
-    return out.getvalue(), ended.value
+# scriba watch run を、録音の開始・停止とマイクの検知を差し替えて動かす。argv[1] で終わり方を選ぶ
+_WATCH = """
+import os, signal, sys
+from scriba import cli
+from scriba.meeting import watch
+
+watch.recorder.load_state = lambda cfg: None
+watch.detect.mic_in_use = lambda apps: False
+end = sys.argv[1]
+if end == "fail":
+    def fail(apps):
+        raise OSError("模擬の失敗")
+    watch.detect.mic_in_use = fail
+elif end == "term":
+    watch.time.sleep = lambda sec: os.kill(os.getpid(), signal.SIGTERM)
+sys.argv = ["scriba", "watch", "run"]
+cli.main()
+"""
 
 
-def test_watch_logs_when_it_is_terminated(cfg, monkeypatch):
-    log, ended = _run_watch(cfg, monkeypatch, lambda handlers: handlers[signal.SIGTERM](signal.SIGTERM, None))
+def _watch_log(tmp_path, end: str) -> tuple[int, str]:
+    """常駐と同じく stdout と stderr を 1 つのログに向けて動かし、終了コードとログを返す。"""
+    log = tmp_path / "watch.log"
+    with log.open("w") as out:
+        env = {**os.environ, "SCRIBA_HOME": str(tmp_path)}
+        code = subprocess.run([sys.executable, "-c", _WATCH, end], stdout=out, stderr=out, env=env, timeout=60).returncode
+    return code, log.read_text(encoding="utf-8")
 
-    assert isinstance(ended, SystemExit) and ended.code == 0
-    assert re.search(r"^watch 終了: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", log, re.M)
+
+_ENDED = re.compile(r"^watch 終了: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", re.M)
 
 
-def test_watch_logs_when_it_fails(cfg, monkeypatch):
-    def fail(handlers):
-        raise OSError("boom")
+def test_watch_logs_when_it_is_terminated(tmp_path):
+    code, log = _watch_log(tmp_path, "term")
 
-    log, ended = _run_watch(cfg, monkeypatch, fail)
+    assert code == 0
+    assert _ENDED.search(log) and "Traceback" not in log
 
-    assert isinstance(ended, OSError)  # 例外はそのまま上げ、トレースバックをログに残す
-    assert re.search(r"^watch 終了: ", log, re.M)
+
+def test_watch_logs_when_it_fails_and_keeps_the_traceback(tmp_path):
+    code, log = _watch_log(tmp_path, "fail")
+
+    assert code == 1
+    ended = _ENDED.search(log)
+    assert ended and log.index("Traceback") > ended.start()
+    assert "OSError: 模擬の失敗" in log
+
+
+def test_enable_sends_errors_to_the_same_log(cfg, monkeypatch):
+    launched = {}
+
+    class _Proc:
+        pid = 4242
+
+    def popen(cmd, **kwargs):
+        launched.update(kwargs)
+        return _Proc()
+
+    monkeypatch.setattr(watch, "running_pid", lambda cfg: None)
+    monkeypatch.setattr(watch.subprocess, "Popen", popen)
+    monkeypatch.setattr(watch, "notify", lambda *args: None)
+
+    watch.enable(cfg)
+
+    assert launched["stdout"].name == str(cfg.logs_dir / "watch.log")
+    assert launched["stderr"] is launched["stdout"]  # トレースバックも watch.log に残す
