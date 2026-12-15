@@ -130,12 +130,15 @@ def _mark_paused(cfg: Config, reason: str | None) -> str | None:
     # why not listen.json に書く: listen.json は起動元が常駐の起動直後に書くので、常駐の書いた理由を上書きしうる
     # why pid を添える: off の直後に on すると、文字起こしを終えてから止まる古い常駐が、新しい常駐の印を消しうる
     path = _pause_file(cfg)
-    if reason:
-        staged = path.with_name(f"{path.name}.{os.getpid()}")
-        staged.write_text(json.dumps({"pid": os.getpid(), "reason": reason}, ensure_ascii=False), encoding="utf-8")
-        staged.replace(path)  # 書きかけを status に読ませない
-    elif paused_reason(cfg, os.getpid()):
-        path.unlink(missing_ok=True)
+    try:
+        if reason:
+            staged = path.with_name(f"{path.name}.{os.getpid()}")
+            staged.write_text(json.dumps({"pid": os.getpid(), "reason": reason}, ensure_ascii=False), encoding="utf-8")
+            staged.replace(path)  # 書きかけを status に読ませない
+        elif paused_reason(cfg, os.getpid()):
+            path.unlink(missing_ok=True)
+    except OSError as e:  # 印は status の表示のためだけにある。書けなくても入力の開閉は続ける
+        print(f"一時停止の印を更新できません: {e}", flush=True)
     return reason
 
 

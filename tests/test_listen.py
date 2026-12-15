@@ -447,6 +447,21 @@ def test_old_resident_ending_keeps_the_mark_of_the_new_one(tmp_path, monkeypatch
     assert _status(monkeypatch) == "常時録音: 一時停止中（電池で動いています）"
 
 
+def test_resident_keeps_opening_and_closing_when_the_mark_cannot_be_written(tmp_path, monkeypatch, capsys):
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True)
+    (tmp_path / "listen_paused").mkdir()  # 印を書けず、消せもしない
+    world = _World(monkeypatch, "2026-01-05T14:00:00")
+
+    log = world.run(cfg, [
+        ("給電", 5, {"typing": True}),
+        ("電池", 5, {"battery": True}),
+        ("給電復帰", 5, {"battery": False}),
+    ])
+
+    assert log == [("給電", "open"), ("電池", "close"), ("給電復帰", "open")]
+    assert "一時停止の印" in capsys.readouterr().out  # 失敗はログに残す
+
+
 def test_speech_found_in_the_last_chunk_ends_the_night_pause(tmp_path, monkeypatch):
     cfg = Config(base_dir=tmp_path, listen_pause_idle_min=30)
     world = _World(monkeypatch, "2026-01-05T01:00:00")
