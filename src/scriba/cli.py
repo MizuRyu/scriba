@@ -184,7 +184,8 @@ def _dispatch(args, cfg) -> None:
         from scriba.listen import resident
 
         if resident.running_pid(cfg):
-            print("常時録音: 動作中")
+            reason = resident.paused_reason(cfg)
+            print(f"常時録音: 一時停止中（{reason}）" if reason else "常時録音: 動作中")
         if not st:
             print("停止中")
         else:

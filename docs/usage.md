@@ -130,7 +130,7 @@ listen_pause_on_battery = true
 - `scriba listen off` は、文字起こし中のチャンクが終わってから反映される。その間はマイクも開いている
 - 再起動・ログアウトで常駐プロセスは止まる
 - Mac がスリープしている間は録れない。常時録音がマイクを開いている間、macOS は操作が無くても自動ではスリープしない（画面は消える）。蓋を閉じるか、手でスリープさせたとき、または上の設定でマイクを閉じている間だけスリープする
-- 動いているかは `scriba status` の「常時録音: 動作中」で確かめる。ログは `{base_dir}/logs/listen.log`
+- 動いているかは `scriba status` の「常時録音: 動作中」で確かめる。上の設定でマイクを閉じている間は「常時録音: 一時停止中（電池で動いています）」のように理由が出る。ログは `{base_dir}/logs/listen.log`
 
 ## Raycast
 
@@ -247,6 +247,7 @@ Haas の用語には `word: Haas=ハース` の形で読みも指定できる。
 ├── state.json                   # 録音中の状態
 ├── watch.json                   # 自動録音の常駐プロセス
 ├── listen.json                  # 常時録音の常駐プロセス
+├── listen_paused                # 常時録音がマイクを閉じている理由（閉じている間だけ）
 ├── classification_rules.jsonl   # 仕訳ルール
 ├── logs/                        # performance.jsonl, watch.log, listen.log
 ├── listen/{session_id}/         # 常時録音。構成は sessions/ と同じ（mic トラックだけ、meta は開始時刻だけ）

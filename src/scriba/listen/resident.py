@@ -38,14 +38,15 @@ def run(cfg: Config) -> None:
     track: Track | None = None
     device = session = None
     warned = False
+    paused = _mark_paused(cfg, None)  # 前回の常駐が落ちたときの印を引き継がない
     print("listen 開始", flush=True)
     while not stop.is_set():
         current = detect.default_input_device()
-        battery = cfg.listen_pause_on_battery and detect.on_battery()
-        pause = battery or pausing(cfg, datetime.now(), detect.input_idle_seconds(), time.monotonic() - backlog.spoke_at)
+        pause = _pause_reason(cfg, backlog)
+        if pause != paused:
+            paused = _mark_paused(cfg, pause)
         if track and pause:
-            reason = "電池で動いています" if battery else f"入力も発話も {cfg.listen_pause_idle_min} 分ありません"
-            print(f"{reason}。入力を閉じます", flush=True)
+            print(f"{pause}。入力を閉じます", flush=True)
             _close(track, backlog)
             track = None
         elif track and (current != device or time.monotonic() - track.heard_at > STALL_SEC):
@@ -70,7 +71,17 @@ def run(cfg: Config) -> None:
         stop.wait(0 if worked else POLL_SEC)
     if track:
         track.close()
+    _mark_paused(cfg, None)
     print("listen 終了", flush=True)
+
+
+def _pause_reason(cfg: Config, backlog: Backlog) -> str | None:
+    """入力を閉じておく理由。開いてよければ None。"""
+    if cfg.listen_pause_on_battery and detect.on_battery():
+        return "電池で動いています"
+    if pausing(cfg, datetime.now(), detect.input_idle_seconds(), time.monotonic() - backlog.spoke_at):
+        return f"入力も発話も {cfg.listen_pause_idle_min} 分ありません"
+    return None
 
 
 def pausing(cfg: Config, now: datetime, idle_sec: float, silent_sec: float) -> bool:
@@ -104,6 +115,23 @@ def _open(cfg: Config) -> Track | None:
         shutil.rmtree(cfg.session_dir(track.session_id), ignore_errors=True)
         return None
     return track
+
+
+def paused_reason(cfg: Config) -> str | None:
+    """常駐が入力を閉じている理由。開いているか、印が無ければ None。"""
+    try:
+        return _pause_file(cfg).read_text(encoding="utf-8") or None
+    except OSError:
+        return None
+
+
+def _mark_paused(cfg: Config, reason: str | None) -> str | None:
+    # why not listen.json に書く: listen.json は起動元が常駐の起動直後に書くので、常駐の書いた理由を上書きしうる
+    if reason:
+        _pause_file(cfg).write_text(reason, encoding="utf-8")
+    else:
+        _pause_file(cfg).unlink(missing_ok=True)
+    return reason
 
 
 def running_pid(cfg: Config) -> int | None:
@@ -145,3 +173,7 @@ def disable(cfg: Config) -> bool:
 
 def _pid_file(cfg: Config):
     return cfg.base_dir / "listen.json"
+
+
+def _pause_file(cfg: Config):
+    return cfg.base_dir / "listen_paused"

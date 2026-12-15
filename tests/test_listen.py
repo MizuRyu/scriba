@@ -1,7 +1,11 @@
+import io
 import json
+import sys
 import time
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta
 
+from scriba import cli
 from scriba.config import Config, load
 from scriba.listen import resident
 from scriba.listen.backlog import Backlog
@@ -202,6 +206,8 @@ class _World:
         self.track = None
         self.log: list[tuple[str, str]] = []
         self.phase = ""
+        self.probe = None  # 場面ごとに 1 度、ループが 1 周した後で呼ぶ
+        self.probed: dict[str, str] = {}
         world = self
 
         class _Clock:
@@ -255,6 +261,8 @@ class _World:
                 return world.phase == "終了"
 
             def wait(self, sec: float) -> None:
+                if world.probe and world.phase not in world.probed:
+                    world.probed[world.phase] = world.probe()
                 world.mono += sec
                 world._enter_due_phases()
                 if world.typing:
@@ -369,3 +377,38 @@ def test_power_back_at_night_reopens_when_the_pause_hours_end(tmp_path, monkeypa
     ])
 
     assert log == [("朝", "open")]
+
+
+def test_status_tells_when_the_input_is_closed(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["scriba", "status"])
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: 4242)
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True, listen_pause_idle_min=30)
+    world = _World(monkeypatch, "2026-01-05T05:00:00")
+
+    def status() -> str:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.main()
+        return next(line for line in out.getvalue().splitlines() if line.startswith("常時録音"))
+
+    world.probe = status
+    resident._mark_paused(cfg, "電池で動いています")  # 前回の常駐が入力を閉じたまま落ちた
+    world.run(cfg, [
+        ("給電", 5, {"typing": True}),
+        ("電池", 10, {"battery": True, "typing": False}),
+        ("給電復帰", 20, {"battery": False}),
+        ("アイドル継続", 25, {}),  # 入力も発話も無いのが 30 分になったところから
+        ("朝", 5, {}),
+        ("電池のまま停止", 5, {"battery": True}),
+    ])
+
+    assert world.probed == {
+        "給電": "常時録音: 動作中",
+        "電池": "常時録音: 一時停止中（電池で動いています）",
+        "給電復帰": "常時録音: 動作中",
+        "アイドル継続": "常時録音: 一時停止中（入力も発話も 30 分ありません）",
+        "朝": "常時録音: 動作中",
+        "電池のまま停止": "常時録音: 一時停止中（電池で動いています）",
+    }
+    assert status() == "常時録音: 動作中"  # 止まった後に一時停止の印を残さない
