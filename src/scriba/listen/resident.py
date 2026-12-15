@@ -39,13 +39,20 @@ def run(cfg: Config) -> None:
     device = session = None
     warned = False
     paused = None
+    mark_failed = False
     _clear_old_marks(cfg)
     print("listen 開始", flush=True)
     while not stop.is_set():
         current = detect.default_input_device()
         pause = _pause_reason(cfg, backlog)
         if pause != paused:
-            paused = _mark_paused(cfg, pause)
+            try:
+                _mark_paused(cfg, pause)
+                paused, mark_failed = pause, False
+            except OSError as e:  # 印は status の表示のためだけにある。入力の開閉は続け、次の周回で書き直す
+                if not mark_failed:
+                    print(f"一時停止の印を更新できません（次の周回で再試行）: {e}", flush=True)
+                mark_failed = True
         if track and pause:
             print(f"{pause}。入力を閉じます", flush=True)
             _close(track, backlog)
@@ -72,7 +79,10 @@ def run(cfg: Config) -> None:
         stop.wait(0 if worked else POLL_SEC)
     if track:
         track.close()
-    _mark_paused(cfg, None)
+    try:
+        _mark_paused(cfg, None)
+    except OSError as e:
+        print(f"一時停止の印を消せません: {e}", flush=True)
     print("listen 終了", flush=True)
 
 
@@ -129,20 +139,17 @@ def paused_reason(cfg: Config, pid: int) -> str | None:
         return None
 
 
-def _mark_paused(cfg: Config, reason: str | None) -> str | None:
+def _mark_paused(cfg: Config, reason: str | None) -> None:
+    """自分の印を reason に合わせる。できなければ OSError。"""
     # why not listen.json に書く: listen.json は起動元が常駐の起動直後に書くので、常駐の書いた理由を上書きしうる
     # why 常駐ごとのファイル: off の直後に on すると、止まる途中の古い常駐と新しい常駐が同時に動く。共有すると互いの印を上書き・削除しうる
     path = _pause_file(cfg, os.getpid())
-    try:
-        if reason:
-            staged = path.with_name(f"{path.name}.tmp")
-            staged.write_text(reason, encoding="utf-8")
-            staged.replace(path)  # 書きかけを status に読ませない
-        else:
-            path.unlink(missing_ok=True)
-    except OSError as e:  # 印は status の表示のためだけにある。書けなくても入力の開閉は続ける
-        print(f"一時停止の印を更新できません: {e}", flush=True)
-    return reason
+    if reason:
+        staged = path.with_name(f"{path.name}.tmp")
+        staged.write_text(reason, encoding="utf-8")
+        staged.replace(path)  # 書きかけを status に読ませない
+    else:
+        path.unlink(missing_ok=True)
 
 
 def _clear_old_marks(cfg: Config) -> None:

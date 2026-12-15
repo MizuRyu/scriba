@@ -4,6 +4,7 @@ import os
 import sys
 import time
 from contextlib import redirect_stdout
+from pathlib import Path
 from datetime import datetime, timedelta
 
 from scriba import cli
@@ -472,6 +473,33 @@ def test_resident_keeps_opening_and_closing_when_the_mark_cannot_be_written(tmp_
 
     assert log == [("給電", "open"), ("電池", "close"), ("給電復帰", "open")]
     assert "一時停止の印" in capsys.readouterr().out  # 失敗はログに残す
+
+
+def test_status_catches_up_when_removing_the_mark_fails_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: os.getpid())
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True)
+    world = _World(monkeypatch, "2026-01-05T14:00:00")
+    world.probe = lambda: _status(monkeypatch)
+    unlink, failed = Path.unlink, []
+
+    def unlink_fails_once(path, missing_ok=False):
+        if world.phase == "給電復帰" and not failed:
+            failed.append(path)
+            raise PermissionError("模擬: 一度だけ消せない")
+        return unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink_fails_once)
+    world.run(cfg, [
+        ("給電", 5, {"typing": True}),
+        ("電池", 5, {"battery": True}),
+        ("給電復帰", 5, {"battery": False}),
+        ("給電継続", 5, {}),
+    ])
+
+    assert failed
+    assert world.probed["給電継続"] == "常時録音: 動作中"  # 次の周回で消し直す
+    assert "一時停止の印" in capsys.readouterr().out
 
 
 def test_old_resident_closing_the_input_keeps_the_mark_of_the_new_one(tmp_path, monkeypatch):
