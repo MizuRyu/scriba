@@ -483,6 +483,22 @@ def test_starting_removes_only_pause_marks(tmp_path, monkeypatch):
     assert all(path.exists() for path in unrelated)
 
 
+def test_mark_is_not_written_through_a_link(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: os.getpid())
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("触れてはいけない", encoding="utf-8")
+    world = _World(monkeypatch, "2026-01-05T14:00:00")
+    world.probe = lambda: _status(monkeypatch)
+    plant = lambda: (tmp_path / f"listen_paused.{os.getpid()}.tmp").symlink_to(victim)  # noqa: E731
+
+    world.run(cfg, [("給電", 1, {"typing": True}), ("書きかけがリンク", 1, {"do": plant}), ("電池", 1, {"battery": True})])
+
+    assert victim.read_text(encoding="utf-8") == "触れてはいけない"
+    assert world.probed["電池"] == "常時録音: 一時停止中（電池で動いています）"
+
+
 def test_status_catches_up_when_an_old_mark_of_the_same_pid_resists_once(tmp_path, monkeypatch):
     """落ちた常駐の pid が新しい常駐に再利用されると、その常駐の印が初めから残っている。"""
     monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))

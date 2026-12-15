@@ -148,7 +148,10 @@ def _mark_paused(cfg: Config, reason: str | None) -> None:
     path = _pause_file(cfg, os.getpid())
     if reason:
         staged = path.with_name(f"{path.name}.tmp")
-        staged.write_text(reason, encoding="utf-8")
+        staged.unlink(missing_ok=True)  # 残った書きかけを消す。リンクならリンクだけが消え、リンク先には触れない
+        fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(reason)
         staged.replace(path)  # 書きかけを status に読ませない
     else:
         path.unlink(missing_ok=True)
