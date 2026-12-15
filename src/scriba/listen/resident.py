@@ -40,7 +40,7 @@ def run(cfg: Config) -> None:
     track: Track | None = None
     device = session = None
     warned = False
-    paused = None
+    paused = ""  # 印の状態は未知。どの理由とも None とも等しくないので、初回の周回で必ず書くか消す
     mark_failed = False
     _clear_old_marks(cfg)
     print("listen 開始", flush=True)

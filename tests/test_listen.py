@@ -483,6 +483,29 @@ def test_starting_removes_only_pause_marks(tmp_path, monkeypatch):
     assert all(path.exists() for path in unrelated)
 
 
+def test_status_catches_up_when_an_old_mark_of_the_same_pid_resists_once(tmp_path, monkeypatch):
+    """落ちた常駐の pid が新しい常駐に再利用されると、その常駐の印が初めから残っている。"""
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: os.getpid())
+    cfg = Config(base_dir=tmp_path)
+    _mark_as(monkeypatch, cfg, os.getpid(), "電池で動いています")
+    world = _World(monkeypatch, "2026-01-05T14:00:00")
+    world.probe = lambda: _status(monkeypatch)
+    unlink, failed = Path.unlink, []
+
+    def unlink_fails_once(path, missing_ok=False):
+        if path == resident._pause_file(cfg, os.getpid()) and not failed:
+            failed.append(path)
+            raise PermissionError("模擬: 一度だけ消せない")
+        return unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink_fails_once)
+    world.run(cfg, [("給電", 1, {"typing": True}), ("給電継続", 1, {})])
+
+    assert failed
+    assert world.probed["給電継続"] == "常時録音: 動作中"
+
+
 def test_old_resident_ending_keeps_the_mark_of_the_new_one(tmp_path, monkeypatch):
     """off の直後に on すると、古い常駐は文字起こしを終えてから止まる。その前に新しい常駐が入力を閉じることがある。"""
     monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
