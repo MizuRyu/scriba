@@ -194,14 +194,15 @@ class _World:
     """常駐のループが読む外界（時計、電源、キー入力、発話）を模擬し、入力を開閉した場面を記録する。
 
     phases は (場面, 分, 変化) の列。変化は battery（電池で動いている）、typing（キーやマウスを触っている）、
-    speaking（話している。入力が開いている間だけ届く）を切り替える。
+    speaking（話している。入力が開いている間だけ届く）を切り替え、late_speech（閉じる直前のチャンクの文字起こしが
+    終わり、発話が見つかる）を 1 度だけ起こす。
     """
 
     def __init__(self, monkeypatch, start: str):
         self.started = datetime.fromisoformat(start)
         self.mono = 0.0
         self.phases: list = []
-        self.battery = self.typing = self.speaking = False
+        self.battery = self.typing = self.speaking = self.late_speech = False
         self.last_input = 0.0
         self.track = None
         self.log: list[tuple[str, str]] = []
@@ -234,8 +235,9 @@ class _World:
                 pass
 
             def step(self, recording, busy):
-                if world.speaking and world.track:
+                if world.speaking and world.track or world.late_speech:
                     self.spoke_at = world.mono
+                    world.late_speech = False
                 return False
 
         class _Track:
@@ -412,3 +414,29 @@ def test_status_tells_when_the_input_is_closed(tmp_path, monkeypatch):
         "電池のまま停止": "常時録音: 一時停止中（電池で動いています）",
     }
     assert status() == "常時録音: 動作中"  # 止まった後に一時停止の印を残さない
+
+
+def test_speech_found_in_the_last_chunk_ends_the_night_pause(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path, listen_pause_idle_min=30)
+    world = _World(monkeypatch, "2026-01-05T01:00:00")
+
+    log = world.run(cfg, [
+        ("給電", 5, {"typing": True}),
+        ("アイドル継続", 35, {"typing": False}),
+        ("直前のチャンクに発話", 5, {"late_speech": True}),  # 入力を閉じた後で、閉じる前の発話が見つかる
+    ])
+
+    assert log == [("給電", "open"), ("アイドル継続", "close"), ("直前のチャンクに発話", "open")]
+
+
+def test_speech_found_in_the_last_chunk_keeps_the_battery_pause(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True, listen_pause_idle_min=30)
+    world = _World(monkeypatch, "2026-01-05T01:00:00")
+
+    log = world.run(cfg, [
+        ("給電", 5, {"typing": True}),
+        ("電池", 5, {"battery": True}),
+        ("直前のチャンクに発話", 5, {"late_speech": True}),
+    ])
+
+    assert log == [("給電", "open"), ("電池", "close")]
