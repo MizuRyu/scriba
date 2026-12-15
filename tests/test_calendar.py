@@ -129,18 +129,19 @@ def test_json_past_event_warns_stale(tmp_path, capsys):
     assert "古い可能性" in capsys.readouterr().err
 
 
-GWS_PAGE = {"events": [
+# 開始の遅い順に並べ、アダプタが開始順に並べ直すことを確かめる
+GWS_PAGE = {"timeZone": "Asia/Tokyo", "events": [
+    {"id": "free", "summary": "任意参加", "availability": "AVAILABILITY_FREE",
+     "start": {"dateTime": "2026-07-06T16:00:00+09:00"}, "end": {"dateTime": "2026-07-06T16:30:00+09:00"}},
+    {"id": "maybe", "summary": "Beta レビュー", "start": {"dateTime": "2026-07-06T05:00:00Z"},
+     "end": {"dateTime": "2026-07-06T05:30:00Z"},
+     "attendees": [{"email": "me@home.example", "self": True, "responseStatus": "tentative"}],
+     "conferenceUrl": "https://meet.google.com/old-link"},
     {"id": "meet-1", "summary": "ACME 定例", "eventType": "DEFAULT",
      "start": {"dateTime": "2026-07-06T09:15:00+09:00"}, "end": {"dateTime": "2026-07-06T10:00:00+09:00"},
      "organizer": {"email": "alice@acme.example"},
      "attendees": [{"email": "me@home.example", "self": True, "responseStatus": "accepted"}],
      "conferenceData": {"videoEntryPoint": {"uri": "https://meet.google.com/aaa-bbbb-ccc"}}},
-    {"id": "maybe", "summary": "Beta レビュー", "start": {"dateTime": "2026-07-06T05:00:00Z"},
-     "end": {"dateTime": "2026-07-06T05:30:00Z"},
-     "attendees": [{"email": "me@home.example", "self": True, "responseStatus": "tentative"}],
-     "conferenceUrl": "https://meet.google.com/old-link"},
-    {"id": "free", "summary": "任意参加", "availability": "AVAILABILITY_FREE",
-     "start": {"dateTime": "2026-07-06T16:00:00+09:00"}, "end": {"dateTime": "2026-07-06T16:30:00+09:00"}},
     {"id": "cancelled", "summary": "中止", "status": "cancelled",
      "start": {"dateTime": "2026-07-06T11:00:00+09:00"}, "end": {"dateTime": "2026-07-06T11:30:00+09:00"}},
     {"id": "all-day", "summary": "休暇", "start": {"date": "2026-07-06"}, "end": {"date": "2026-07-07"}},
@@ -151,7 +152,7 @@ GWS_PAGE = {"events": [
 
 
 def _gws(monkeypatch, *results):
-    """gwscli の呼び出しを記録し、results を順に返す（例外なら送出する）。"""
+    """gwscli の呼び出しを記録し、results を順に返す（関数なら呼び出しの kwargs で決め、例外なら送出する）。"""
     from scriba.calendar import gws_source
 
     calls = []
@@ -160,6 +161,8 @@ def _gws(monkeypatch, *results):
     def run(args, **kwargs):
         calls.append((args, kwargs))
         result = queue.pop(0)
+        if callable(result):
+            result = result(kwargs)
         if isinstance(result, Exception):
             raise result
         code, out, err = result
@@ -203,29 +206,77 @@ def test_gws_event_matches_like_ics(tmp_path, monkeypatch):
         "organization": "ACME", "project": "acme"}
 
 
+def _page(events, token=None):
+    return (0, json.dumps({"timeZone": "Asia/Tokyo", "events": events, **({"nextPageToken": token} if token else {})}), "")
+
+
 def test_gws_follows_pages_on_the_given_calendar(tmp_path, monkeypatch):
-    first = {"events": GWS_PAGE["events"][:1], "nextPageToken": "p2"}
-    second = {"events": GWS_PAGE["events"][1:2]}
-    calls = _gws(monkeypatch, (0, json.dumps(first), ""), (0, json.dumps(second), ""))
+    meet, maybe = GWS_PAGE["events"][2], GWS_PAGE["events"][1]
+    calls = _gws(monkeypatch, _page([maybe], "p2"), _page([], "p3"), _page([], "p4"), _page([meet]))
     events = calendar.load_events(_gws_cfg(tmp_path, "team@group.example"), datetime(2026, 7, 6, 9, 20))
     assert [e["id"] for e in events] == ["meet-1", "maybe"]
     assert all(a[:3] == ["gwscli", "calendar", "list_events"] for a, _ in calls)
     assert all(a[a.index("--calendarId") + 1] == "team@group.example" for a, _ in calls)
-    assert "--pageToken" not in calls[0][0]
-    assert calls[1][0][calls[1][0].index("--pageToken") + 1] == "p2"
+    assert [a[a.index("--pageToken") + 1] if "--pageToken" in a else None for a, _ in calls] == [None, "p2", "p3", "p4"]
 
 
-@pytest.mark.parametrize(("result", "message"), [
-    (FileNotFoundError("gwscli"), "gwscli が見つかりません"),
-    ((1, "", "No logged in user found.\nError: failed to obtain token source: no valid cached token found.\nUsage:\n"),
-     'auth login "calendar list_events"'),
-    (subprocess.TimeoutExpired("gwscli", 15), "timed out"),
-    ((0, "not json", ""), "予定を読めませんでした"),
-    ((0, json.dumps({"events": {"id": "x"}}), ""), "イベント一覧の形ではない"),
-    ((0, json.dumps({"events": [{"id": "x", "start": {"dateTime": "2026-07-06T09:00:00+09:00"}}]}), ""),
-     "予定を読めませんでした"),
+@pytest.mark.parametrize(("tz", "day", "start", "end"), [
+    ("America/New_York", datetime(2026, 11, 1, 9), "2026-11-01T00:00:00-04:00", "2026-11-02T00:00:00-05:00"),
+    ("America/New_York", datetime(2026, 3, 8, 9), "2026-03-08T00:00:00-05:00", "2026-03-09T00:00:00-04:00"),
 ])
-def test_gws_failure_warns_and_returns_empty(tmp_path, monkeypatch, capsys, result, message):
-    _gws(monkeypatch, result)
+def test_gws_reads_the_local_day_across_dst(tmp_path, monkeypatch, tz, day, start, end):
+    monkeypatch.setenv("TZ", tz)
+    time.tzset()
+    calls = _gws(monkeypatch, _page([]))
+    calendar.load_events(_gws_cfg(tmp_path), day)
+    args = calls[0][0]
+    assert (args[args.index("--startTime") + 1], args[args.index("--endTime") + 1]) == (start, end)
+
+
+def test_gws_drops_only_broken_events(tmp_path, monkeypatch, capsys):
+    meet = GWS_PAGE["events"][2]
+    broken = [
+        {**meet, "id": "overflow", "start": {"dateTime": "0001-01-01T00:00:00+09:00"}},
+        {**meet, "id": "not-a-time", "start": {"dateTime": "あした"}},
+        {**meet, "id": "number-time", "start": {"dateTime": 20260706}},
+        {**meet, "id": 42},
+        {**meet, "id": "no-end", "end": {}},
+        "not an event",
+    ]
+    _gws(monkeypatch, _page([*broken, {**meet, "summary": 123, "organizer": {"email": None},
+                                       "conferenceData": {"videoEntryPoint": {"uri": ["x"]}}}]))
+    events = calendar.load_events(_gws_cfg(tmp_path), datetime(2026, 7, 6, 9, 20))
+    assert events == [{"id": "meet-1", "subject": "", "start": "2026-07-06T00:15:00", "end": "2026-07-06T01:00:00",
+                       "organizer": "", "showAs": "busy", "joinUrl": ""}]
+    assert capsys.readouterr().err.count("予定を 1 件読み飛ばしました") == len(broken)
+
+
+def _timeout_only_when_limited(kwargs):
+    if "timeout" in kwargs:
+        return subprocess.TimeoutExpired("gwscli", kwargs["timeout"])
+    return _page(GWS_PAGE["events"])
+
+
+@pytest.mark.parametrize(("results", "message"), [
+    ([FileNotFoundError("gwscli")], "gwscli が見つかりません"),
+    ([(1, "", "No logged in user found.\nError: failed to obtain token source: no valid cached token found.\nUsage:\n")],
+     'auth login "calendar list_events"'),
+    ([_timeout_only_when_limited], "timed out"),
+    ([(0, "not json", "")], "予定を読めませんでした"),
+    ([(0, json.dumps({"events": {"id": "x"}}), "")], "イベント一覧の形ではない"),
+    ([(0, json.dumps({"error": "invalid response"}), "")], "イベント一覧の形ではない"),
+    ([(0, json.dumps([]), "")], "イベント一覧の形ではない"),
+    ([_page([], f"p{i}") for i in range(5)], "取りきれません"),
+    ([_page([GWS_PAGE["events"][2]], "same"), _page([GWS_PAGE["events"][2]], "same")], "同じページ"),
+])
+def test_gws_failure_warns_and_returns_empty(tmp_path, monkeypatch, capsys, results, message):
+    _gws(monkeypatch, *results)
     assert calendar.load_events(_gws_cfg(tmp_path), datetime(2026, 7, 6, 9, 20)) == []
     assert message in capsys.readouterr().err
+
+
+def test_gws_empty_day_without_events_key_is_not_an_error(tmp_path, monkeypatch, capsys):
+    # 予定の無い日は events を省いた応答になりうる。カレンダーの timeZone があれば正常な空の一覧とみなす
+    _gws(monkeypatch, (0, json.dumps({"timeZone": "Asia/Tokyo"}), ""))
+    assert calendar.load_events(_gws_cfg(tmp_path), datetime(2026, 7, 6, 9, 20)) == []
+    assert capsys.readouterr().err == ""

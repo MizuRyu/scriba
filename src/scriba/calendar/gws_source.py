@@ -14,24 +14,32 @@ _TIMEOUT_SEC = 15
 # 会議の種類だけを取る。不在・集中時間・勤務場所は録音と照合させない
 _EVENT_TYPES = ("DEFAULT", "FROM_GMAIL")
 _PAGE_SIZE = 250
-# nextPageToken が尽きない応答で止まらないための上限（1 日に 250 × 4 件の予定は想定しない）
+# 1 日に 250 × 4 件を超える予定は想定しない。超えたら取りきれないので失敗として扱う
 _MAX_PAGES = 4
 _UTC_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
 
 def load(calendar_id: str, around: datetime) -> list[dict]:
     day = around.astimezone().date()
+    # 終わりは翌日の 0 時から求める。開始のオフセットに 24 時間を足すと夏時間の切り替え日にずれる
     start = datetime.combine(day, time.min).astimezone()
+    end = datetime.combine(day + timedelta(days=1), time.min).astimezone()
     try:
-        items = _fetch(calendar_id, start, start + timedelta(days=1))
-        events = [_to_event(item) for item in items if _is_meeting(item)]
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as e:
+        items = _fetch(calendar_id, start, end)
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
         print(f"警告: gwscli で予定を読めませんでした: {e}", file=sys.stderr)
         return []
+    events = []
+    for item in items:
+        try:
+            if _is_meeting(item):
+                events.append(_to_event(item))
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as e:
+            print(f"警告: gwscli の予定を 1 件読み飛ばしました: {e!r}", file=sys.stderr)
     return sorted(events, key=lambda e: e["start"])
 
 
-def _fetch(calendar_id: str, start: datetime, end: datetime) -> list[dict]:
+def _fetch(calendar_id: str, start: datetime, end: datetime) -> list:
     # 時刻にはオフセットを付ける。付けないと gwscli は Google アカウント側のタイムゾーンで解釈する
     base = [_COMMAND, "calendar", "list_events", "--startTime", start.isoformat(), "--endTime", end.isoformat(),
             "--orderBy", "startTime", "--pageSize", str(_PAGE_SIZE)]
@@ -39,8 +47,9 @@ def _fetch(calendar_id: str, start: datetime, end: datetime) -> list[dict]:
         base += ["--eventType", t]
     if calendar_id:
         base += ["--calendarId", calendar_id]
-    items: list[dict] = []
+    items: list = []
     token = None
+    seen: set[str] = set()
     for _ in range(_MAX_PAGES):
         args = base + (["--pageToken", token] if token else [])
         try:
@@ -51,13 +60,26 @@ def _fetch(calendar_id: str, start: datetime, end: datetime) -> list[dict]:
         if r.returncode != 0:
             raise OSError(_error_line(r.stderr) or f"{_COMMAND} が終了コード {r.returncode} で失敗")
         page = json.loads(r.stdout)
-        if not isinstance(page, dict) or not isinstance(page.get("events", []), list):
-            raise ValueError("イベント一覧の形ではない出力")
-        items.extend(page.get("events", []))
+        items.extend(_events_of(page))
         token = page.get("nextPageToken")
         if not token:
-            break
-    return items
+            return items
+        if not isinstance(token, str):
+            raise ValueError("イベント一覧の形ではない出力")
+        if token in seen:
+            raise ValueError("同じページを繰り返し返しました")
+        seen.add(token)
+    raise ValueError(f"予定が {_MAX_PAGES} ページを超え、取りきれません")
+
+
+def _events_of(page) -> list:
+    if not isinstance(page, dict):
+        raise ValueError("イベント一覧の形ではない出力")
+    # 予定の無い日は events を省いた応答になりうる。カレンダーの timeZone があれば一覧の応答とみなす
+    events = page.get("events", [] if "timeZone" in page else None)
+    if not isinstance(events, list):
+        raise ValueError("イベント一覧の形ではない出力")
+    return events
 
 
 def _error_line(stderr: str) -> str:
@@ -67,6 +89,10 @@ def _error_line(stderr: str) -> str:
     if "no valid cached token" in reason:
         reason += f'（{_COMMAND} auth login "calendar list_events" で認証する）'
     return reason
+
+
+def _text(value) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def _self_response(item: dict) -> str:
@@ -83,22 +109,24 @@ def _is_meeting(item: dict) -> bool:
 
 
 def _to_event(item: dict) -> dict:
+    if not isinstance(item["id"], str):
+        raise TypeError(f"id が文字列ではない: {item['id']!r}")
     if item.get("availability") == "AVAILABILITY_FREE":
         show_as = "free"
     elif item.get("status") == "tentative" or _self_response(item) == "tentative":
         show_as = "tentative"
     else:
         show_as = "busy"
-    conference = item.get("conferenceData", {}).get("videoEntryPoint", {}).get("uri", "")
+    conference = _text(item.get("conferenceData", {}).get("videoEntryPoint", {}).get("uri"))
     return {
         "id": item["id"],
-        "subject": item.get("summary", ""),
+        "subject": _text(item.get("summary")),
         "start": _utc(item["start"]["dateTime"]),
         "end": _utc(item["end"]["dateTime"]),
-        "organizer": item.get("organizer", {}).get("email", ""),
+        "organizer": _text(item.get("organizer", {}).get("email")),
         "showAs": show_as,
         # conferenceUrl は gwscli のスキーマで非推奨。古い出力のために残す
-        "joinUrl": conference or item.get("conferenceUrl", ""),
+        "joinUrl": conference or _text(item.get("conferenceUrl")),
     }
 
 

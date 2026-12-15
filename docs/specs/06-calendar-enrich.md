@@ -48,7 +48,7 @@
 - `STATUS:TENTATIVE` → `tentative`、`TRANSP:TRANSPARENT` → `free`、それ以外 → `busy`
 - `STATUS:CANCELLED` と終日予定（日付だけの `DTSTART`）は除く
 
-`gws` アダプタは `gwscli calendar list_events` を対象日（録音開始のローカル日付の 0 時から 24 時間）で呼び、予定を次のように変換する。呼ぶのはこの読み取り専用の tool だけで、認証とアカウントの選択は gwscli に任せる。
+`gws` アダプタは `gwscli calendar list_events` を対象日（録音開始のローカル日付の 0 時から翌日の 0 時。夏時間の切り替え日も現地の 1 日）で呼び、予定を次のように変換する。呼ぶのはこの読み取り専用の tool だけで、認証とアカウントの選択は gwscli に任せる。
 
 - 取るのは種類が `DEFAULT` と `FROM_GMAIL` の予定だけ（不在・集中時間・勤務場所は除く）
 - `summary` → `subject`、`id` → `id`、`organizer.email` → `organizer`
@@ -65,7 +65,9 @@
 - ファイルがない・JSON が壊れている → 空として扱う
 - `json` の先頭の予定が今日の日付でない → 書き出し側が止まっている可能性を警告
 - ics が読めない（ファイルなし、通信失敗、解析失敗）→ 警告して空として扱う
-- gwscli が無い・認証が切れている・15 秒で応答しない・出力がイベント一覧の形でない → 警告して空として扱う。認証切れのときは `gwscli auth login "calendar list_events"` を案内する
+- gwscli が無い・認証が切れている・15 秒で応答しない・出力がイベント一覧の形でない（`events` も `timeZone` も無い応答を含む）・4 ページ（1000 件）で取りきれない・同じページを繰り返す → 警告して空として扱う。認証切れのときは `gwscli auth login "calendar list_events"` を案内する
+- gwscli の予定のうち日時や `id` が読めないもの → その予定だけを警告して除く。文字列でない件名・主催者・参加 URL は空文字にする
+- `scriba start` の照合でどの取得元から例外が出ても → 警告して予定なしで続ける（録音プロセスの起動後なので、ここで止まると `scriba stop` で止められない録音が残る）
 - 未対応の `calendar_source` → 警告して空として扱う
 
 ## 照合

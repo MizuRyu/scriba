@@ -158,3 +158,27 @@ def test_stop_reads_empty_meeting_end_flag(cfg, monkeypatch):
     recorder.stop(cfg)
     assert sdir.exists()
     assert json.loads((sdir / "meta.json").read_text())["stopped_reason"] == "meeting_end"
+
+
+class _FakeProcess:
+    pid = 999_999
+
+    def poll(self):
+        return None
+
+
+@pytest.mark.parametrize("start", ["予定の開始が壊れている", 20260706])
+def test_start_keeps_the_recording_stoppable_when_calendar_breaks(tmp_path, monkeypatch, capsys, start):
+    """予定の照合で例外が出ても state.json を書き、scriba stop で止められる録音にする。"""
+    (tmp_path / "today.json").write_text(json.dumps({"events": [
+        {"id": "1", "subject": "x", "start": start, "end": start}]}), encoding="utf-8")
+    cfg = Config(base_dir=tmp_path, calendar_source="json", calendar_path=str(tmp_path / "today.json"))
+    monkeypatch.setattr(recorder.shutil, "which", lambda name: f"<which>/{name}")
+    monkeypatch.setattr(recorder.audio, "validate_and_switch", lambda cfg: "Speakers")
+    monkeypatch.setattr(recorder.subprocess, "Popen", lambda *a, **kw: _FakeProcess())
+    monkeypatch.setattr(recorder.time, "sleep", lambda _: None)
+    monkeypatch.setattr(recorder, "notify", lambda *args: None)
+    sid = recorder.start(cfg, "record-only")
+    state = json.loads(cfg.state_file.read_text(encoding="utf-8"))
+    assert (state["session_id"], state["record_pid"]) == (sid, _FakeProcess.pid)
+    assert "予定と照合できませんでした" in capsys.readouterr().err
