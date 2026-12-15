@@ -39,6 +39,7 @@ def run(cfg: Config) -> None:
     device = session = None
     warned = False
     paused = None
+    _clear_old_marks(cfg)
     print("listen 開始", flush=True)
     while not stop.is_set():
         current = detect.default_input_device()
@@ -118,28 +119,39 @@ def _open(cfg: Config) -> Track | None:
 
 
 def paused_reason(cfg: Config, pid: int) -> str | None:
-    """pid の常駐が入力を閉じている理由。開いているか、ほかの常駐（落ちた常駐、止まる途中の常駐）の印なら None。"""
+    """pid の常駐が入力を閉じている理由。開いていれば None。"""
     try:
-        mark = json.loads(_pause_file(cfg).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return _pause_file(cfg, pid).read_text(encoding="utf-8").strip() or None
+    except FileNotFoundError:
         return None
-    return mark.get("reason") if mark.get("pid") == pid else None
+    except (OSError, UnicodeDecodeError) as e:  # 読めない印は無いものとして扱う
+        print(f"一時停止の印を読めません: {e}", file=sys.stderr)
+        return None
 
 
 def _mark_paused(cfg: Config, reason: str | None) -> str | None:
     # why not listen.json に書く: listen.json は起動元が常駐の起動直後に書くので、常駐の書いた理由を上書きしうる
-    # why pid を添える: off の直後に on すると、文字起こしを終えてから止まる古い常駐が、新しい常駐の印を消しうる
-    path = _pause_file(cfg)
+    # why 常駐ごとのファイル: off の直後に on すると、止まる途中の古い常駐と新しい常駐が同時に動く。共有すると互いの印を上書き・削除しうる
+    path = _pause_file(cfg, os.getpid())
     try:
         if reason:
-            staged = path.with_name(f"{path.name}.{os.getpid()}")
-            staged.write_text(json.dumps({"pid": os.getpid(), "reason": reason}, ensure_ascii=False), encoding="utf-8")
+            staged = path.with_name(f"{path.name}.tmp")
+            staged.write_text(reason, encoding="utf-8")
             staged.replace(path)  # 書きかけを status に読ませない
-        elif paused_reason(cfg, os.getpid()):
+        else:
             path.unlink(missing_ok=True)
     except OSError as e:  # 印は status の表示のためだけにある。書けなくても入力の開閉は続ける
         print(f"一時停止の印を更新できません: {e}", flush=True)
     return reason
+
+
+def _clear_old_marks(cfg: Config) -> None:
+    """落ちた常駐や止まる途中の常駐が残した印を消す。status は読まないが、残すと溜まる。"""
+    for path in cfg.base_dir.glob("listen_paused.*"):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as e:
+            print(f"古い一時停止の印を消せません: {e}", flush=True)
 
 
 def running_pid(cfg: Config) -> int | None:
@@ -183,5 +195,5 @@ def _pid_file(cfg: Config):
     return cfg.base_dir / "listen.json"
 
 
-def _pause_file(cfg: Config):
-    return cfg.base_dir / "listen_paused"
+def _pause_file(cfg: Config, pid: int):
+    return cfg.base_dir / f"listen_paused.{pid}"

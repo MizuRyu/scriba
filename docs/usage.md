@@ -247,7 +247,7 @@ Haas の用語には `word: Haas=ハース` の形で読みも指定できる。
 ├── state.json                   # 録音中の状態
 ├── watch.json                   # 自動録音の常駐プロセス
 ├── listen.json                  # 常時録音の常駐プロセス
-├── listen_paused                # 常時録音がマイクを閉じている理由（閉じている間だけ）
+├── listen_paused.{pid}          # 常時録音がマイクを閉じている理由（閉じている間だけ）
 ├── classification_rules.jsonl   # 仕訳ルール
 ├── logs/                        # performance.jsonl, watch.log, listen.log
 ├── listen/{session_id}/         # 常時録音。構成は sessions/ と同じ（mic トラックだけ、meta は開始時刻だけ）

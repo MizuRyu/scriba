@@ -406,7 +406,7 @@ OS の既定の入力を録り続け、発話のある部分だけを文字に�
 | 始まりと終わり | `start` から `stop` まで | `listen on` から `listen off` まで |
 | セッションの単位 | 1 回の会議 | 時計の 1 時間 |
 | セッションの置き場 | `{base_dir}/sessions/` | `{base_dir}/listen/` |
-| 動作中の状態 | `state.json` | `listen.json`（常駐プロセスの PID だけ）、`listen_paused`（入力を閉じている間の理由と、書いた常駐の PID） |
+| 動作中の状態 | `state.json` | `listen.json`（常駐プロセスの PID だけ）、`listen_paused.{pid}`（入力を閉じている間の理由。常駐ごとのファイル） |
 | 発話の無い音声 | 保持期間まで残す | 発話検出の直後に消す |
 | 無音の通知、タイムアウト（F10）、自動停止、短い録音の破棄 | あり | なし |
 | 予定との照合（F8）、frontmatter、転送（F9） | あり | なし |

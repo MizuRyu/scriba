@@ -196,7 +196,7 @@ class _World:
 
     phases は (場面, 分, 変化) の列。変化は battery（電池で動いている）、typing（キーやマウスを触っている）、
     speaking（話している。入力が開いている間だけ届く）を切り替え、late_speech（閉じる直前のチャンクの文字起こしが
-    終わり、発話が見つかる）を 1 度だけ起こす。
+    終わり、発話が見つかる）を 1 度だけ起こす。do には場面に入ったときに呼ぶ関数を渡す。
     """
 
     def __init__(self, monkeypatch, start: str):
@@ -295,7 +295,7 @@ class _World:
         while self.phases and self.phases[0][0] <= self.mono:
             _, self.phase, change = self.phases.pop(0)
             for key, value in change.items():
-                setattr(self, key, value)
+                value() if key == "do" else setattr(self, key, value)
             if self.typing:
                 self.last_input = self.mono
 
@@ -424,6 +424,7 @@ def test_status_tells_when_the_input_is_closed(tmp_path, monkeypatch):
         "電池のまま停止": "常時録音: 一時停止中（電池で動いています）",
     }
     assert _status(monkeypatch) == "常時録音: 動作中"  # 止まった後に一時停止の印を残さない
+    assert not resident._pause_file(cfg, os.getpid() + 1).exists()  # 落ちた常駐の印は次の起動で消す
 
 
 def test_status_ignores_a_mark_when_no_resident_runs(tmp_path, monkeypatch):
@@ -434,22 +435,33 @@ def test_status_ignores_a_mark_when_no_resident_runs(tmp_path, monkeypatch):
     assert _status(monkeypatch) is None
 
 
+def test_status_treats_an_unreadable_mark_as_none(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: 4242)
+    resident._pause_file(Config(base_dir=tmp_path), 4242).write_bytes(b"\xff\xfe")
+
+    assert _status(monkeypatch) == "常時録音: 動作中"
+    assert "一時停止の印を読めません" in capsys.readouterr().err
+
+
 def test_old_resident_ending_keeps_the_mark_of_the_new_one(tmp_path, monkeypatch):
     """off の直後に on すると、古い常駐は文字起こしを終えてから止まる。その前に新しい常駐が入力を閉じることがある。"""
     monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
     new = os.getpid() + 1
     monkeypatch.setattr(resident, "running_pid", lambda cfg: new)  # listen.json は新しい常駐を指す
     cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True)
-    _mark_as(monkeypatch, cfg, new, "電池で動いています")
 
-    _World(monkeypatch, "2026-01-05T14:00:00").run(cfg, [("古い常駐の最後の周回", 1, {"typing": True})])
+    _World(monkeypatch, "2026-01-05T14:00:00").run(cfg, [
+        ("古い常駐", 1, {"typing": True}),
+        ("新しい常駐が電池で入力を閉じる", 1, {"do": lambda: _mark_as(monkeypatch, cfg, new, "電池で動いています")}),
+    ])
 
     assert _status(monkeypatch) == "常時録音: 一時停止中（電池で動いています）"
 
 
 def test_resident_keeps_opening_and_closing_when_the_mark_cannot_be_written(tmp_path, monkeypatch, capsys):
     cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True)
-    (tmp_path / "listen_paused").mkdir()  # 印を書けず、消せもしない
+    resident._pause_file(cfg, os.getpid()).mkdir()  # 印を書けず、消せもしない
     world = _World(monkeypatch, "2026-01-05T14:00:00")
 
     log = world.run(cfg, [
@@ -460,6 +472,23 @@ def test_resident_keeps_opening_and_closing_when_the_mark_cannot_be_written(tmp_
 
     assert log == [("給電", "open"), ("電池", "close"), ("給電復帰", "open")]
     assert "一時停止の印" in capsys.readouterr().out  # 失敗はログに残す
+
+
+def test_old_resident_closing_the_input_keeps_the_mark_of_the_new_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    new = os.getpid() + 1
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: new)
+    cfg = Config(base_dir=tmp_path, listen_pause_idle_min=30)
+    world = _World(monkeypatch, "2026-01-05T01:00:00")
+    world.probe = lambda: _status(monkeypatch)
+
+    world.run(cfg, [
+        ("古い常駐", 1, {}),
+        ("新しい常駐が電池で入力を閉じる", 30, {"do": lambda: _mark_as(monkeypatch, cfg, new, "電池で動いています")}),
+        ("古い常駐が夜間休止", 1, {}),  # 止まる前の古い常駐も印を書く
+    ])
+
+    assert world.probed["古い常駐が夜間休止"] == "常時録音: 一時停止中（電池で動いています）"
 
 
 def test_speech_found_in_the_last_chunk_ends_the_night_pause(tmp_path, monkeypatch):
