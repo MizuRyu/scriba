@@ -62,7 +62,7 @@ def _fetch(calendar_id: str, start: datetime, end: datetime) -> list:
         page = json.loads(r.stdout)
         items.extend(_events_of(page))
         token = page.get("nextPageToken")
-        if token is not None and not isinstance(token, str):
+        if "nextPageToken" in page and not isinstance(token, str):
             raise ValueError("イベント一覧の形ではない出力")
         if not token:
             return items

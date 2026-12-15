@@ -1,5 +1,7 @@
 import json
+import os
 import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -269,7 +271,7 @@ def _timeout_only_when_limited(kwargs):
     ([_page([], f"p{i}") for i in range(5)], "取りきれません"),
     ([_page([GWS_PAGE["events"][2]], "same"), _page([GWS_PAGE["events"][2]], "same")], "同じページ"),
     *[([(0, json.dumps({"timeZone": "Asia/Tokyo", "events": [GWS_PAGE["events"][2]], "nextPageToken": token}), "")],
-       "イベント一覧の形ではない") for token in (0, False, [], {})],
+       "イベント一覧の形ではない") for token in (None, 0, False, [], {})],
     *[([(0, json.dumps({"error": "invalid response", "timeZone": tz}), "")], "イベント一覧の形ではない")
       for tz in (None, "", 0, ["Asia/Tokyo"])],
 ])
@@ -307,6 +309,79 @@ def test_meta_is_kept_when_the_matched_event_cannot_be_written(tmp_path, monkeyp
         enrich.try_match_on_start(cfg, "s1")
     assert json.loads(meta_file.read_text(encoding="utf-8")) == {"session_id": "s1"}
     assert [p.name for p in meta_file.parent.iterdir()] == ["meta.json"]
+
+
+def _meta_file(tmp_path):
+    meta_file = tmp_path / "meta.json"
+    meta_file.write_text('{"session_id": "s1"}', encoding="utf-8")
+    return meta_file
+
+
+class _BrokenWriter:
+    def __init__(self, f):
+        self.f = f
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.f.close()
+
+    def write(self, data):
+        raise OSError("disk full")
+
+
+def test_write_meta_keeps_the_original_when_writing_fails(tmp_path, monkeypatch):
+    meta_file = _meta_file(tmp_path)
+    real_fdopen = os.fdopen
+    monkeypatch.setattr(os, "fdopen", lambda fd, mode: _BrokenWriter(real_fdopen(fd, mode)))
+    with pytest.raises(OSError, match="disk full"):
+        enrich.write_meta(meta_file, {"session_id": "s1", "title": "新しい"})
+    assert json.loads(meta_file.read_text(encoding="utf-8")) == {"session_id": "s1"}
+    assert [p.name for p in tmp_path.iterdir()] == ["meta.json"]
+
+
+def test_write_meta_keeps_the_original_when_replacing_fails(tmp_path, monkeypatch):
+    meta_file = _meta_file(tmp_path)
+
+    def fail(src, dst):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="replace failed"):
+        enrich.write_meta(meta_file, {"session_id": "s1", "title": "新しい"})
+    assert json.loads(meta_file.read_text(encoding="utf-8")) == {"session_id": "s1"}
+    assert [p.name for p in tmp_path.iterdir()] == ["meta.json"]
+
+
+def test_concurrent_write_meta_always_publishes_complete_json(tmp_path, monkeypatch):
+    meta_file = _meta_file(tmp_path)
+    real_replace = os.replace
+    # 2 つの書き込みが一時ファイルを書き終え、置き換えの直前で出会ってから進む
+    barrier = threading.Barrier(2, timeout=5)
+
+    def replace_together(src, dst):
+        barrier.wait()
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace_together)
+    metas = [{"session_id": "s1", "title": "A" * 1000}, {"session_id": "s1", "title": "B" * 1000}]
+    errors = []
+
+    def write(meta):
+        try:
+            enrich.write_meta(meta_file, meta)
+        except Exception as e:  # スレッドの例外を本体で検査する
+            errors.append(e)
+
+    threads = [threading.Thread(target=write, args=(m,)) for m in metas]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert json.loads(meta_file.read_text(encoding="utf-8")) in metas
+    assert [p.name for p in tmp_path.iterdir()] == ["meta.json"]
 
 
 def test_gws_empty_day_without_events_key_is_not_an_error(tmp_path, monkeypatch, capsys):
