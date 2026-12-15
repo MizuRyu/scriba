@@ -135,15 +135,12 @@ def _open(cfg: Config) -> Track | None:
     return track
 
 
-def paused_reason(cfg: Config) -> str | None:
-    """listen.json の常駐が入力を閉じている理由。開いていれば None。"""
-    try:
-        launched = json.loads(_pid_file(cfg).read_text(encoding="utf-8"))
-        path = _pause_file(cfg, int(launched["pid"]), launched["id"])
-    except (OSError, ValueError, KeyError, TypeError):  # 起動 ID を書かない版が起動した常駐を含む
+def paused_reason(cfg: Config, pid: int, launch: str | None) -> str | None:
+    """running が返した常駐が入力を閉じている理由。開いていれば None。"""
+    if launch is None:
         return None
     try:
-        return path.read_text(encoding="utf-8").strip() or None
+        return _pause_file(cfg, pid, launch).read_text(encoding="utf-8").strip() or None
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as e:  # 読めない印は無いものとして扱う
@@ -180,8 +177,12 @@ def _clear_old_marks(cfg: Config) -> None:
 
 def _launch_id() -> str:
     """この常駐の起動 ID。起動元が渡したものを使い、無ければ作る（その印は status に読まれない）。"""
-    given = os.environ.get(LAUNCH_ENV, "")
-    return given if _LAUNCH_ID.fullmatch(given) else uuid.uuid4().hex
+    return _valid_launch_id(os.environ.get(LAUNCH_ENV)) or uuid.uuid4().hex
+
+
+def _valid_launch_id(value: object) -> str | None:
+    """起動 ID の形なら value、そうでなければ None。印の名前に使う値は、必ずここを通す。"""
+    return value if isinstance(value, str) and _LAUNCH_ID.fullmatch(value) else None
 
 
 def _ended(pid: int) -> bool:
@@ -196,16 +197,24 @@ def _ended(pid: int) -> bool:
     return False
 
 
-def running_pid(cfg: Config) -> int | None:
+def running(cfg: Config) -> tuple[int, str | None] | None:
+    """listen.json の常駐の pid と起動 ID。動いていなければ None。起動 ID を書かない版が起動した常駐の ID は None。"""
+    # why listen.json を 1 回だけ読む: 生存確認の後に読み直すと、その間の listen off で中身が消えている
     try:
-        pid = json.loads(_pid_file(cfg).read_text(encoding="utf-8"))["pid"]
-    except (OSError, ValueError, KeyError):
+        launched = json.loads(_pid_file(cfg).read_text(encoding="utf-8"))
+        pid = launched["pid"]
+    except (OSError, ValueError, KeyError, TypeError):
         return None
     if not recorder._alive(pid):
         return None
     # 落ちた後に pid が別のプロセスへ再利用されていたら、常駐とはみなさない
     cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
-    return pid if "scriba listen run" in cmd else None
+    return (pid, _valid_launch_id(launched.get("id"))) if "scriba listen run" in cmd else None
+
+
+def running_pid(cfg: Config) -> int | None:
+    listening = running(cfg)
+    return listening[0] if listening else None
 
 
 def enable(cfg: Config) -> bool:
@@ -215,6 +224,8 @@ def enable(cfg: Config) -> bool:
     cfg.logs_dir.mkdir(parents=True, exist_ok=True)
     log = open(cfg.logs_dir / "listen.log", "a")
     launch = uuid.uuid4().hex
+    # 残っているのは落ちた常駐の記録。新しい常駐がその pid を再利用すると、書き換えるまで status が前回の休止理由を読む
+    _pid_file(cfg).unlink(missing_ok=True)
     proc = subprocess.Popen(
         [sys.executable, "-m", "scriba", "listen", "run"], stdout=log, stderr=log, start_new_session=True,
         env={**os.environ, LAUNCH_ENV: launch},

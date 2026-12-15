@@ -401,6 +401,19 @@ def _dead_pid() -> int:
     return proc.pid
 
 
+def _residents(monkeypatch, *pids: int) -> None:
+    """pids のプロセスだけを、動いている常駐とみなす（生存確認と ps の結果を差し替える）。"""
+    run = subprocess.run
+
+    def ps(cmd, **kwargs):
+        if cmd[:2] != ["ps", "-p"]:
+            return run(cmd, **kwargs)
+        return subprocess.CompletedProcess(cmd, 0, "python -m scriba listen run\n" if int(cmd[2]) in pids else "", "")
+
+    monkeypatch.setattr(resident.recorder, "_alive", lambda pid: pid in pids)
+    monkeypatch.setattr(resident.subprocess, "run", ps)
+
+
 def _launched(monkeypatch, cfg: Config, pid: int) -> Path:
     """起動元が pid の常駐を起動し、listen.json に記録した状態にする。その常駐の印の場所を返す。
 
@@ -408,7 +421,7 @@ def _launched(monkeypatch, cfg: Config, pid: int) -> Path:
     """
     launch = uuid.uuid4().hex
     resident._pid_file(cfg).write_text(json.dumps({"pid": pid, "id": launch}), encoding="utf-8")
-    monkeypatch.setattr(resident, "running_pid", lambda cfg: pid)
+    _residents(monkeypatch, pid)
     if pid == os.getpid():
         monkeypatch.setenv(resident.LAUNCH_ENV, launch)
     return resident._pause_file(cfg, pid, launch)
@@ -462,18 +475,68 @@ def test_status_reads_the_mark_of_the_resident_that_listen_on_started(tmp_path, 
         started.update(env)
         return _Proc()
 
-    monkeypatch.setattr(resident, "running_pid", lambda cfg: None)
     monkeypatch.setattr(resident.subprocess, "Popen", popen)
     monkeypatch.setattr(resident, "notify", lambda *_: None)
     assert resident.enable(cfg)
     monkeypatch.setenv(resident.LAUNCH_ENV, started[resident.LAUNCH_ENV])
-    monkeypatch.setattr(resident, "running_pid", lambda cfg: os.getpid())
+    _residents(monkeypatch, os.getpid())
     world = _World(monkeypatch, "2026-01-05T14:00:00")
     world.probe = lambda: _status(monkeypatch)
 
     world.run(cfg, [("給電", 1, {"typing": True}), ("電池", 1, {"battery": True})])
 
     assert world.probed == {"給電": "常時録音: 動作中", "電池": "常時録音: 一時停止中（電池で動いています）"}
+
+
+def test_status_reads_no_mark_for_a_malformed_launch_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    cfg = Config(base_dir=tmp_path)
+    mark = _launched(monkeypatch, cfg, 4242)
+    staged = mark.with_name(f"{mark.name}.tmp")
+    staged.write_text("電池で動いています", encoding="utf-8")  # 書きかけの印
+    launch = mark.name.rsplit(".", 1)[1]
+    resident._pid_file(cfg).write_text(json.dumps({"pid": 4242, "id": f"{launch}.tmp"}), encoding="utf-8")
+
+    assert _status(monkeypatch) == "常時録音: 動作中"
+
+
+def test_status_keeps_the_reason_when_listen_off_follows_the_liveness_check(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    cfg = Config(base_dir=tmp_path)
+    _launched(monkeypatch, cfg, 4242).write_text("電池で動いています", encoding="utf-8")
+    alive = resident.recorder._alive
+
+    def off_right_after(pid: int) -> bool:
+        resident._pid_file(cfg).unlink(missing_ok=True)  # listen off が listen.json を消す
+        return alive(pid)
+
+    monkeypatch.setattr(resident.recorder, "_alive", off_right_after)
+
+    assert _status(monkeypatch) == "常時録音: 一時停止中（電池で動いています）"
+
+
+def test_status_shows_no_old_pause_while_listen_on_starts_a_resident_on_a_reused_pid(tmp_path, monkeypatch):
+    """電池で入力を閉じたまま落ちた常駐の pid を、listen on が起動した新しい常駐が再利用する。"""
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    cfg = Config(base_dir=tmp_path)
+    _launched(monkeypatch, cfg, 4242).write_text("電池で動いています", encoding="utf-8")
+    _residents(monkeypatch)  # 落ちた
+    seen = []
+
+    class _Proc:
+        pid = 4242
+
+    def popen(cmd, env, **kwargs):
+        _residents(monkeypatch, 4242)  # 新しい常駐が pid を再利用して動き出す
+        seen.append(_status(monkeypatch))  # listen.json を書き換える前
+        return _Proc()
+
+    monkeypatch.setattr(resident.subprocess, "Popen", popen)
+    monkeypatch.setattr(resident, "notify", lambda *_: None)
+    assert resident.enable(cfg)
+
+    assert seen == [None]
+    assert _status(monkeypatch) == "常時録音: 動作中"
 
 
 def test_status_tells_when_the_input_is_closed(tmp_path, monkeypatch):
@@ -509,7 +572,7 @@ def test_status_tells_when_the_input_is_closed(tmp_path, monkeypatch):
 def test_status_ignores_a_mark_when_no_resident_runs(tmp_path, monkeypatch):
     monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
     _launched(monkeypatch, Config(base_dir=tmp_path), 4242).write_text("電池で動いています", encoding="utf-8")  # 閉じたまま落ちた
-    monkeypatch.setattr(resident, "running_pid", lambda cfg: None)
+    _residents(monkeypatch)
 
     assert _status(monkeypatch) is None
 
