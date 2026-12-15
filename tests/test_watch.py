@@ -77,6 +77,12 @@ if end == "fail":
     watch.detect.mic_in_use = fail
 elif end == "term":
     watch.time.sleep = lambda sec: os.kill(os.getpid(), signal.SIGTERM)
+elif end == "term_at_start":
+    detector = watch.Detector
+    def term_at_start():
+        os.kill(os.getpid(), signal.SIGTERM)
+        return detector()
+    watch.Detector = term_at_start
 sys.argv = ["scriba", "watch", "run"]
 cli.main()
 """
@@ -99,6 +105,13 @@ def test_watch_logs_when_it_is_terminated(tmp_path):
 
     assert code == 0
     assert _ENDED.search(log) and "Traceback" not in log
+
+
+def test_watch_logs_when_it_is_terminated_while_starting(tmp_path):
+    code, log = _watch_log(tmp_path, "term_at_start")
+
+    assert code == 0
+    assert _ENDED.search(log)
 
 
 def test_watch_logs_when_it_fails_and_keeps_the_traceback(tmp_path):

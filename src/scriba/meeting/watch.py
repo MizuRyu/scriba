@@ -79,11 +79,12 @@ class Detector:
 
 
 def run(cfg: Config) -> None:
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    detector = Detector()
-    stops: list[subprocess.Popen] = []
-    print("watch 開始", flush=True)
     try:
+        # 受けた SIGTERM が必ず finally を通るよう、try の中で登録する
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        detector = Detector()
+        stops: list[subprocess.Popen] = []
+        print("watch 開始", flush=True)
         while True:
             # 終わった stop を回収する（常駐し続けるので、回収しないと defunct が残る）
             stops = [p for p in stops if p.poll() is None]
