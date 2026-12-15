@@ -15,7 +15,9 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime
+from pathlib import Path
 
 import sounddevice as sd
 
@@ -27,7 +29,9 @@ from scriba.notify import notify
 from scriba.recording import recorder
 
 POLL_SEC = 3
-_MARK_NAME = re.compile(r"listen_paused\.([1-9][0-9]*)(\.tmp)?")  # _pause_file の印と、その書きかけ
+LAUNCH_ENV = "SCRIBA_LISTEN_ID"  # 起動元が常駐へ起動 ID を渡す
+_LAUNCH_ID = re.compile(r"[0-9a-f]{32}")
+_MARK_NAME = re.compile(rf"listen_paused\.([1-9][0-9]*)\.{_LAUNCH_ID.pattern}(\.tmp)?")  # _pause_file の印と、その書きかけ
 STALL_SEC = 10  # 音声がこれだけ届かなければ、デバイスが消えたとみなして開き直す
 
 
@@ -40,7 +44,8 @@ def run(cfg: Config) -> None:
     track: Track | None = None
     device = session = None
     warned = False
-    paused = ""  # 印の状態は未知。どの理由とも None とも等しくないので、初回の周回で必ず書くか消す
+    mark = _pause_file(cfg, os.getpid(), _launch_id())
+    paused: str | None = None  # 印の名前は起動ごとに新しいので、起動した時点で印は無い
     mark_failed = False
     _clear_old_marks(cfg)
     print("listen 開始", flush=True)
@@ -49,7 +54,7 @@ def run(cfg: Config) -> None:
         pause = _pause_reason(cfg, backlog)
         if pause != paused:
             try:
-                _mark_paused(cfg, pause)
+                _mark_paused(mark, pause)
                 paused, mark_failed = pause, False
             except OSError as e:  # 印は status の表示のためだけにある。入力の開閉は続け、次の周回で書き直す
                 if not mark_failed:
@@ -82,7 +87,7 @@ def run(cfg: Config) -> None:
     if track:
         track.close()
     try:
-        _mark_paused(cfg, None)
+        _mark_paused(mark, None)
     except OSError as e:
         print(f"一時停止の印を消せません: {e}", flush=True)
     print("listen 終了", flush=True)
@@ -130,10 +135,15 @@ def _open(cfg: Config) -> Track | None:
     return track
 
 
-def paused_reason(cfg: Config, pid: int) -> str | None:
-    """pid の常駐が入力を閉じている理由。開いていれば None。"""
+def paused_reason(cfg: Config) -> str | None:
+    """listen.json の常駐が入力を閉じている理由。開いていれば None。"""
     try:
-        return _pause_file(cfg, pid).read_text(encoding="utf-8").strip() or None
+        launched = json.loads(_pid_file(cfg).read_text(encoding="utf-8"))
+        path = _pause_file(cfg, int(launched["pid"]), launched["id"])
+    except (OSError, ValueError, KeyError, TypeError):  # 起動 ID を書かない版が起動した常駐を含む
+        return None
+    try:
+        return path.read_text(encoding="utf-8").strip() or None
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as e:  # 読めない印は無いものとして扱う
@@ -141,11 +151,10 @@ def paused_reason(cfg: Config, pid: int) -> str | None:
         return None
 
 
-def _mark_paused(cfg: Config, reason: str | None) -> None:
+def _mark_paused(path: Path, reason: str | None) -> None:
     """自分の印を reason に合わせる。できなければ OSError。"""
     # why not listen.json に書く: listen.json は起動元が常駐の起動直後に書くので、常駐の書いた理由を上書きしうる
     # why 常駐ごとのファイル: off の直後に on すると、止まる途中の古い常駐と新しい常駐が同時に動く。共有すると互いの印を上書き・削除しうる
-    path = _pause_file(cfg, os.getpid())
     if reason:
         staged = path.with_name(f"{path.name}.tmp")
         staged.unlink(missing_ok=True)  # 残った書きかけを消す。リンクならリンクだけが消え、リンク先には触れない
@@ -167,6 +176,12 @@ def _clear_old_marks(cfg: Config) -> None:
             path.unlink(missing_ok=True)
         except OSError as e:
             print(f"古い一時停止の印を消せません: {e}", flush=True)
+
+
+def _launch_id() -> str:
+    """この常駐の起動 ID。起動元が渡したものを使い、無ければ作る（その印は status に読まれない）。"""
+    given = os.environ.get(LAUNCH_ENV, "")
+    return given if _LAUNCH_ID.fullmatch(given) else uuid.uuid4().hex
 
 
 def _ended(pid: int) -> bool:
@@ -199,10 +214,12 @@ def enable(cfg: Config) -> bool:
         return False
     cfg.logs_dir.mkdir(parents=True, exist_ok=True)
     log = open(cfg.logs_dir / "listen.log", "a")
+    launch = uuid.uuid4().hex
     proc = subprocess.Popen(
         [sys.executable, "-m", "scriba", "listen", "run"], stdout=log, stderr=log, start_new_session=True,
+        env={**os.environ, LAUNCH_ENV: launch},
     )
-    _pid_file(cfg).write_text(json.dumps({"pid": proc.pid}), encoding="utf-8")
+    _pid_file(cfg).write_text(json.dumps({"pid": proc.pid, "id": launch}), encoding="utf-8")
     notify("Scriba", "常時録音を開始しました")
     return True
 
@@ -222,5 +239,7 @@ def _pid_file(cfg: Config):
     return cfg.base_dir / "listen.json"
 
 
-def _pause_file(cfg: Config, pid: int):
-    return cfg.base_dir / f"listen_paused.{pid}"
+def _pause_file(cfg: Config, pid: int, launch: str) -> Path:
+    # why 起動 ID を名前に含める: pid だけだと、落ちた常駐の pid を再利用した常駐と印が同じファイルになり、
+    # 古い理由を読んだり、終了を確かめてから消すまでの間に書かれた新しい印を消したりする
+    return cfg.base_dir / f"listen_paused.{pid}.{launch}"

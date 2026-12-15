@@ -79,7 +79,7 @@
 - 録音プロセス・ワーカーの PID と切り替え前の出力デバイスを `{base_dir}/state.json` に保存
 - 録音中かどうかは state.json の有無 + 録音プロセスの生存確認で判定
 - セッション = 1回のstart〜stopを1セッションとして管理
-- 常時録音（listen）は state.json を使わない。常駐プロセスの PID を `{base_dir}/listen.json` に持ち、セッションは `{base_dir}/listen/` に置く（[ADR-007](../adr/007-listen-resident.md)）
+- 常時録音（listen）は state.json を使わない。常駐プロセスの PID と起動 ID を `{base_dir}/listen.json` に持ち、セッションは `{base_dir}/listen/` に置く（[ADR-007](../adr/007-listen-resident.md)）
 
 ## ディレクトリ構成
 
@@ -103,7 +103,7 @@
 ├── logs/
 │   ├── performance.jsonl            # 全セッション共通
 │   └── listen.log                   # 常時録音の常駐プロセスのログ
-├── listen.json                      # 常時録音の常駐プロセスの PID
+├── listen.json                      # 常時録音の常駐プロセスの PID と起動 ID
 └── state.json                       # 会議の録音中の状態
 ```
 

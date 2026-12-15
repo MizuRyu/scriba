@@ -69,7 +69,7 @@
 
 ```
 [1] `scriba listen on`（Raycast は toggle-scriba-listen.sh）
-  │  └─ 常駐プロセスを起動し、PID を listen.json に書く
+  │  └─ 常駐プロセスを起動し、PID と起動 ID を listen.json に書く
   │
   ▼
 [2] 常駐中（自動処理。約3秒ごとに繰り返す）
