@@ -1,7 +1,7 @@
 import json
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from conftest import write_transcript
@@ -182,3 +182,18 @@ def test_start_keeps_the_recording_stoppable_when_calendar_breaks(tmp_path, monk
     state = json.loads(cfg.state_file.read_text(encoding="utf-8"))
     assert (state["session_id"], state["record_pid"]) == (sid, _FakeProcess.pid)
     assert "予定と照合できませんでした" in capsys.readouterr().err
+
+
+def test_start_keeps_meta_readable_when_the_subject_is_not_utf8(tmp_path, monkeypatch):
+    """件名に対にならないサロゲートがあっても、scriba stop が読む meta.json を壊さない。"""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    (tmp_path / "today.json").write_text(
+        f'{{"events": [{{"id": "1", "subject": "\\ud800", "start": "{now}", "end": "{now}"}}]}}', encoding="utf-8")
+    cfg = Config(base_dir=tmp_path, calendar_source="json", calendar_path=str(tmp_path / "today.json"))
+    monkeypatch.setattr(recorder.shutil, "which", lambda name: f"<which>/{name}")
+    monkeypatch.setattr(recorder.audio, "validate_and_switch", lambda cfg: "Speakers")
+    monkeypatch.setattr(recorder.subprocess, "Popen", lambda *a, **kw: _FakeProcess())
+    monkeypatch.setattr(recorder.time, "sleep", lambda _: None)
+    monkeypatch.setattr(recorder, "notify", lambda *args: None)
+    sid = recorder.start(cfg, "record-only")
+    assert json.loads((cfg.session_dir(sid) / "meta.json").read_text(encoding="utf-8"))["title"] == "?"

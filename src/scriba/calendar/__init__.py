@@ -14,6 +14,17 @@ from scriba.config import Config
 
 def load_events(cfg: Config, around: datetime) -> list[dict]:
     """around を含む日の予定。取得元が未設定なら空。"""
+    return [_writable(ev) for ev in _load(cfg, around)]
+
+
+def _writable(event):
+    # JSON の "\ud800" のような対にならないサロゲートは UTF-8 で書けず、meta.json の書き込みで失敗する
+    if not isinstance(event, dict):
+        return event
+    return {k: v.encode("utf-8", "replace").decode("utf-8") if isinstance(v, str) else v for k, v in event.items()}
+
+
+def _load(cfg: Config, around: datetime) -> list[dict]:
     source = cfg.calendar_source or ("json" if cfg.calendar_path else "")
     if source == "json":
         from scriba.calendar import json_source

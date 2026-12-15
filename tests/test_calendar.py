@@ -268,11 +268,45 @@ def _timeout_only_when_limited(kwargs):
     ([(0, json.dumps([]), "")], "イベント一覧の形ではない"),
     ([_page([], f"p{i}") for i in range(5)], "取りきれません"),
     ([_page([GWS_PAGE["events"][2]], "same"), _page([GWS_PAGE["events"][2]], "same")], "同じページ"),
+    *[([(0, json.dumps({"timeZone": "Asia/Tokyo", "events": [GWS_PAGE["events"][2]], "nextPageToken": token}), "")],
+       "イベント一覧の形ではない") for token in (0, False, [], {})],
+    *[([(0, json.dumps({"error": "invalid response", "timeZone": tz}), "")], "イベント一覧の形ではない")
+      for tz in (None, "", 0, ["Asia/Tokyo"])],
 ])
 def test_gws_failure_warns_and_returns_empty(tmp_path, monkeypatch, capsys, results, message):
     _gws(monkeypatch, *results)
     assert calendar.load_events(_gws_cfg(tmp_path), datetime(2026, 7, 6, 9, 20)) == []
     assert message in capsys.readouterr().err
+
+
+def test_events_from_any_source_can_be_written_as_utf8(tmp_path, monkeypatch):
+    # JSON の "\ud800" は対にならないサロゲートとして読み込まれ、UTF-8 では書き出せない
+    (tmp_path / "today.json").write_text(
+        '{"events": [{"id": "1", "subject": "A\\ud800B", "start": "2026-07-06T00:15:00", "end": "2026-07-06T01:00:00",'
+        ' "organizer": "x\\udfff@acme.example", "showAs": "busy"}]}', encoding="utf-8")
+    json_cfg = Config(base_dir=tmp_path, calendar_source="json", calendar_path=str(tmp_path / "today.json"))
+    _gws(monkeypatch, (0, '{"timeZone": "Asia/Tokyo", "events": [{"id": "g\\ud800", "summary": "\\udc00",'
+                          ' "start": {"dateTime": "2026-07-06T09:15:00+09:00"},'
+                          ' "end": {"dateTime": "2026-07-06T10:00:00+09:00"}}]}', ""))
+    for cfg in (json_cfg, _gws_cfg(tmp_path)):
+        events = calendar.load_events(cfg, datetime(2026, 7, 6, 9, 20))
+        assert len(events) == 1
+        json.dumps(events, ensure_ascii=False).encode("utf-8")
+    assert calendar.load_events(json_cfg, datetime(2026, 7, 6, 9, 20))[0]["subject"] == "A?B"
+
+
+def test_meta_is_kept_when_the_matched_event_cannot_be_written(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path)
+    meta_file = cfg.session_dir("s1") / "meta.json"
+    meta_file.parent.mkdir(parents=True)
+    meta_file.write_text('{"session_id": "s1"}', encoding="utf-8")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    event = {"id": "1", "subject": "\ud800", "start": now, "end": now, "organizer": "", "showAs": "busy"}
+    monkeypatch.setattr(calendar, "load_events", lambda cfg, around: [event])
+    with pytest.raises(UnicodeEncodeError):
+        enrich.try_match_on_start(cfg, "s1")
+    assert json.loads(meta_file.read_text(encoding="utf-8")) == {"session_id": "s1"}
+    assert [p.name for p in meta_file.parent.iterdir()] == ["meta.json"]
 
 
 def test_gws_empty_day_without_events_key_is_not_an_error(tmp_path, monkeypatch, capsys):

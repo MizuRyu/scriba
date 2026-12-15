@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -134,6 +135,15 @@ def enrich_session(cfg: Config, session_id: str) -> dict | None:
     return {"frontmatter": fm_meta, "path": None}
 
 
+def write_meta(meta_file: Path, meta: dict) -> None:
+    """予定を書き込めなくても meta.json を空にしない。scriba stop は meta.json を読めないと止まれない。"""
+    # 符号化を先に済ませ、失敗しても元のファイルに触れない
+    data = json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8")
+    tmp = meta_file.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, meta_file)
+
+
 def try_match_on_start(cfg: Config, session_id: str) -> dict | None:
     """scriba start 時に呼ばれる。calendar照合してmeta.jsonに書き込む。"""
     now = datetime.now().astimezone()
@@ -149,7 +159,7 @@ def try_match_on_start(cfg: Config, session_id: str) -> dict | None:
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
         meta["enrich"] = event
         meta["title"] = event.get("subject", "")
-        meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_meta(meta_file, meta)
         return result
 
     if result["match"] == "ambiguous":

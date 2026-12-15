@@ -257,7 +257,7 @@ def _dispatch(args, cfg) -> None:
                 if result["match"] == "exact":
                     meta["enrich"] = result["event"]
                     meta["title"] = result["event"].get("subject", "")
-                    meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+                    enrich.write_meta(meta_file, meta)
                     print(f"照合: {result['event']['subject']}")
                 elif result["match"] == "ambiguous":
                     print("複数の予定が見つかりました:")

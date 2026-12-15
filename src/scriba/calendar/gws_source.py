@@ -62,10 +62,10 @@ def _fetch(calendar_id: str, start: datetime, end: datetime) -> list:
         page = json.loads(r.stdout)
         items.extend(_events_of(page))
         token = page.get("nextPageToken")
+        if token is not None and not isinstance(token, str):
+            raise ValueError("イベント一覧の形ではない出力")
         if not token:
             return items
-        if not isinstance(token, str):
-            raise ValueError("イベント一覧の形ではない出力")
         if token in seen:
             raise ValueError("同じページを繰り返し返しました")
         seen.add(token)
@@ -76,7 +76,8 @@ def _events_of(page) -> list:
     if not isinstance(page, dict):
         raise ValueError("イベント一覧の形ではない出力")
     # 予定の無い日は events を省いた応答になりうる。カレンダーの timeZone があれば一覧の応答とみなす
-    events = page.get("events", [] if "timeZone" in page else None)
+    has_time_zone = isinstance(page.get("timeZone"), str) and page["timeZone"] != ""
+    events = page.get("events", [] if has_time_zone else None)
     if not isinstance(events, list):
         raise ValueError("イベント一覧の形ではない出力")
     return events
