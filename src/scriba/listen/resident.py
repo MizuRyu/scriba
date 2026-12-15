@@ -27,7 +27,7 @@ from scriba.notify import notify
 from scriba.recording import recorder
 
 POLL_SEC = 3
-_MARK_NAME = re.compile(r"listen_paused\.(\d+)(\.tmp)?")  # _pause_file の印と、その書きかけ
+_MARK_NAME = re.compile(r"listen_paused\.([1-9][0-9]*)(\.tmp)?")  # _pause_file の印と、その書きかけ
 STALL_SEC = 10  # 音声がこれだけ届かなければ、デバイスが消えたとみなして開き直す
 
 
@@ -161,12 +161,24 @@ def _clear_old_marks(cfg: Config) -> None:
     """落ちた常駐が残した印を消す。status は読まないが、残すと溜まる。動いている常駐（止まる途中も含む）の印は残す。"""
     for path in cfg.base_dir.glob("listen_paused.*"):
         mark = _MARK_NAME.fullmatch(path.name)
-        if not mark or recorder._alive(int(mark.group(1))):
+        if not mark or not _ended(int(mark.group(1))):
             continue
         try:
             path.unlink(missing_ok=True)
         except OSError as e:
             print(f"古い一時停止の印を消せません: {e}", flush=True)
+
+
+def _ended(pid: int) -> bool:
+    """pid のプロセスが終わったと確かめられれば True。確かめられなければ印を消さない側に倒す。"""
+    # why not recorder._alive: 権限が無い（EPERM、他人のプロセスが動いている）ときも終わった扱いにする
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except (OSError, OverflowError):  # EPERM と、pid の範囲を超える数字
+        return False
+    return False
 
 
 def running_pid(cfg: Config) -> int | None:

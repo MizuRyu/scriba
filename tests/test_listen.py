@@ -483,6 +483,24 @@ def test_starting_removes_only_pause_marks(tmp_path, monkeypatch):
     assert all(path.exists() for path in unrelated)
 
 
+def test_starting_keeps_marks_it_cannot_tell_have_ended(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path)
+    crashed = _dead_pid()
+    names = [
+        f"listen_paused.0{crashed}",  # 先頭のゼロ
+        "listen_paused." + str(crashed).translate(str.maketrans("0123456789", "０１２３４５６７８９")),  # 全角
+        "listen_paused.0",
+        "listen_paused.99999999999999999999",  # pid の範囲を超える
+        "listen_paused.1",  # 他人（root）のプロセスで、生存を確かめる権限が無い
+    ]
+    for name in names:
+        (tmp_path / name).write_text("電池で動いています", encoding="utf-8")
+
+    _World(monkeypatch, "2026-01-05T14:00:00").run(cfg, [("起動", 1, {"typing": True})])
+
+    assert [name for name in names if not (tmp_path / name).exists()] == []
+
+
 def test_mark_is_not_written_through_a_link(tmp_path, monkeypatch):
     monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
     monkeypatch.setattr(resident, "running_pid", lambda cfg: os.getpid())
