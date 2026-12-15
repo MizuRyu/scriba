@@ -41,8 +41,8 @@ class Config:
     dict_path: str = ""  # 空なら {base_dir}/dict.yaml
     filters_enabled: bool = True  # false ならフィルタ除去しない
     # F8: カレンダー照合・enrich
-    calendar_source: str = ""  # json | ics。空で calendar_path があれば json
-    calendar_path: str = ""  # json: ファイル / ics: ファイルまたは http(s) URL
+    calendar_source: str = ""  # json | ics | gws。空で calendar_path があれば json
+    calendar_path: str = ""  # json: ファイル / ics: ファイルまたは http(s) URL / gws: カレンダー ID（空なら主カレンダー）
     # F9: export
     export_dir: str = ""  # 空なら export しない
     export_subdir: str = "transcript/{project}"

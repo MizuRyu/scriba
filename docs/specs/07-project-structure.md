@@ -34,6 +34,7 @@ src/scriba/
     __init__.py       load_events とイベント形式の日時変換
     json_source.py    イベント形式の JSON
     ics_source.py     iCalendar（ファイル / URL）
+    gws_source.py     Google カレンダー（gwscli）
   viewer/           HTML ビューア
     render.py         データ収集、静的 HTML、HTMX パーシャル
     server.py         `view --serve` の HTTP サーバーと編集 API

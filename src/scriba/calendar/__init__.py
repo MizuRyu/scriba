@@ -3,6 +3,7 @@
 どのアダプタも scriba のイベント形式の dict を返す:
   id, subject, start, end, organizer, showAs
   start / end は UTC の ISO 8601（タイムゾーン表記なし。小数秒は任意）
+gws は会議の参加 URL を joinUrl に加える（無ければ空文字）
 """
 
 import sys
@@ -22,8 +23,12 @@ def load_events(cfg: Config, around: datetime) -> list[dict]:
         from scriba.calendar import ics_source
 
         return ics_source.load(cfg.calendar_path, around)
+    if source == "gws":
+        from scriba.calendar import gws_source
+
+        return gws_source.load(cfg.calendar_path, around)
     if source:
-        print(f"警告: calendar_source「{source}」は未対応です（json | ics）", file=sys.stderr)
+        print(f"警告: calendar_source「{source}」は未対応です（json | ics | gws）", file=sys.stderr)
     return []
 
 

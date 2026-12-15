@@ -159,6 +159,10 @@ calendar_path = "https://calendar.example.com/private/basic.ics"
 calendar_source = "json"
 calendar_path = "~/Sync/today-calendar.json"
 
+# または、公式の Google Workspace CLI（gwscli）で Google カレンダーを読む。calendar_path を空にすると主カレンダー
+calendar_source = "gws"
+calendar_path = ""
+
 [enrich.organizations]
 "acme.example" = "ACME"
 
@@ -207,8 +211,8 @@ export_subdir = "transcript/{project}"   # 既定
 | `serve_timeout_min` | `180` | `view --serve` の自動停止（分。0 で無効） |
 | `dict_path` | 空 | 辞書のパス（空なら `{base_dir}/dict.yaml`） |
 | `filters_enabled` | `true` | 幻聴定型・単独相槌のフィルタ |
-| `calendar_source` | 空 | `json` \| `ics`（空で `calendar_path` があれば `json`） |
-| `calendar_path` | 空 | json: ファイル / ics: ファイルまたは http(s) URL |
+| `calendar_source` | 空 | `json` \| `ics` \| `gws`（空で `calendar_path` があれば `json`） |
+| `calendar_path` | 空 | json: ファイル / ics: ファイルまたは http(s) URL / gws: カレンダー ID（空なら主カレンダー） |
 | `export_dir` | 空 | 転送先のルート（空なら転送しない） |
 | `export_subdir` | `transcript/{project}` | 転送先ルート配下のフォルダ |
 | `meeting_apps` | `["com.microsoft.teams"]` | 自動録音で会議中とみなすアプリ（bundle id の接頭辞） |
@@ -261,7 +265,7 @@ Haas の用語には `word: Haas=ハース` の形で読みも指定できる。
 
 Haas / Cohere / Silero の重みは speech.cpp のキャッシュ（macOS は `~/Library/Caches/speech.cpp/models`）に置く。`SPEECH_MODEL_DIR` で変更できる。Whisper を使う既存設定は `model` をそのまま保てば引き続き動く。
 
-録音・文字起こし・ログはすべて端末内に置く。外部へ送るのは、`calendar_path` に URL を設定したときの ics の取得と、初回のモデル・依存の取得だけ。
+録音・文字起こし・ログはすべて端末内に置く。外部へ送るのは、`calendar_path` に URL を設定したときの ics の取得、`calendar_source = "gws"` のときの gwscli による予定の取得と、初回のモデル・依存の取得だけ。
 
 ## トラブルシュート
 
@@ -274,3 +278,4 @@ Haas / Cohere / Silero の重みは speech.cpp のキャッシュ（macOS は `~
 | ffmpeg が見つからない（Raycast から起動） | Raycast のスクリプトの `PATH` に ffmpeg の置き場があるか |
 | Haas の処理に失敗する | `scriba setup-model` で準備を確認。`language = "ja"` を使い、残った音声は `scriba transcribe <id>` で再試行する |
 | 会議名が付かない | `calendar_source` / `calendar_path` の設定、予定の開始が録音開始の ±10 分か。`scriba enrich latest` でやり直せる |
+| 「gwscli で予定を読めませんでした」と出る | `gwscli` が PATH にあるか。認証切れなら `gwscli auth login "calendar list_events"` で許可し、`scriba enrich latest` でやり直す |
