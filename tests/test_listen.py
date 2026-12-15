@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import sys
 import time
 from contextlib import redirect_stdout
@@ -381,21 +382,30 @@ def test_power_back_at_night_reopens_when_the_pause_hours_end(tmp_path, monkeypa
     assert log == [("朝", "open")]
 
 
+def _status(monkeypatch) -> str | None:
+    """scriba status の常時録音の行。出なければ None。"""
+    monkeypatch.setattr(sys, "argv", ["scriba", "status"])
+    out = io.StringIO()
+    with redirect_stdout(out):
+        cli.main()
+    return next((line for line in out.getvalue().splitlines() if line.startswith("常時録音")), None)
+
+
+def _mark_as(monkeypatch, cfg: Config, pid: int, reason: str) -> None:
+    """pid の常駐が入力を閉じた印を残す。"""
+    with monkeypatch.context() as m:
+        m.setattr(resident.os, "getpid", lambda: pid)
+        resident._mark_paused(cfg, reason)
+
+
 def test_status_tells_when_the_input_is_closed(tmp_path, monkeypatch):
     monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
-    monkeypatch.setattr(sys, "argv", ["scriba", "status"])
-    monkeypatch.setattr(resident, "running_pid", lambda cfg: 4242)
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: os.getpid())
     cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True, listen_pause_idle_min=30)
     world = _World(monkeypatch, "2026-01-05T05:00:00")
+    world.probe = lambda: _status(monkeypatch)
+    _mark_as(monkeypatch, cfg, os.getpid() + 1, "電池で動いています")  # 前回の常駐が入力を閉じたまま落ちた
 
-    def status() -> str:
-        out = io.StringIO()
-        with redirect_stdout(out):
-            cli.main()
-        return next(line for line in out.getvalue().splitlines() if line.startswith("常時録音"))
-
-    world.probe = status
-    resident._mark_paused(cfg, "電池で動いています")  # 前回の常駐が入力を閉じたまま落ちた
     world.run(cfg, [
         ("給電", 5, {"typing": True}),
         ("電池", 10, {"battery": True, "typing": False}),
@@ -413,7 +423,28 @@ def test_status_tells_when_the_input_is_closed(tmp_path, monkeypatch):
         "朝": "常時録音: 動作中",
         "電池のまま停止": "常時録音: 一時停止中（電池で動いています）",
     }
-    assert status() == "常時録音: 動作中"  # 止まった後に一時停止の印を残さない
+    assert _status(monkeypatch) == "常時録音: 動作中"  # 止まった後に一時停止の印を残さない
+
+
+def test_status_ignores_a_mark_when_no_resident_runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: None)
+    _mark_as(monkeypatch, Config(base_dir=tmp_path), 4242, "電池で動いています")  # 入力を閉じたまま落ちた
+
+    assert _status(monkeypatch) is None
+
+
+def test_old_resident_ending_keeps_the_mark_of_the_new_one(tmp_path, monkeypatch):
+    """off の直後に on すると、古い常駐は文字起こしを終えてから止まる。その前に新しい常駐が入力を閉じることがある。"""
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    new = os.getpid() + 1
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: new)  # listen.json は新しい常駐を指す
+    cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True)
+    _mark_as(monkeypatch, cfg, new, "電池で動いています")
+
+    _World(monkeypatch, "2026-01-05T14:00:00").run(cfg, [("古い常駐の最後の周回", 1, {"typing": True})])
+
+    assert _status(monkeypatch) == "常時録音: 一時停止中（電池で動いています）"
 
 
 def test_speech_found_in_the_last_chunk_ends_the_night_pause(tmp_path, monkeypatch):

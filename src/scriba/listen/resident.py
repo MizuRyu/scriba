@@ -38,7 +38,7 @@ def run(cfg: Config) -> None:
     track: Track | None = None
     device = session = None
     warned = False
-    paused = _mark_paused(cfg, None)  # 前回の常駐が落ちたときの印を引き継がない
+    paused = None
     print("listen 開始", flush=True)
     while not stop.is_set():
         current = detect.default_input_device()
@@ -117,20 +117,25 @@ def _open(cfg: Config) -> Track | None:
     return track
 
 
-def paused_reason(cfg: Config) -> str | None:
-    """常駐が入力を閉じている理由。開いているか、印が無ければ None。"""
+def paused_reason(cfg: Config, pid: int) -> str | None:
+    """pid の常駐が入力を閉じている理由。開いているか、ほかの常駐（落ちた常駐、止まる途中の常駐）の印なら None。"""
     try:
-        return _pause_file(cfg).read_text(encoding="utf-8") or None
-    except OSError:
+        mark = json.loads(_pause_file(cfg).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
+    return mark.get("reason") if mark.get("pid") == pid else None
 
 
 def _mark_paused(cfg: Config, reason: str | None) -> str | None:
     # why not listen.json に書く: listen.json は起動元が常駐の起動直後に書くので、常駐の書いた理由を上書きしうる
+    # why pid を添える: off の直後に on すると、文字起こしを終えてから止まる古い常駐が、新しい常駐の印を消しうる
+    path = _pause_file(cfg)
     if reason:
-        _pause_file(cfg).write_text(reason, encoding="utf-8")
-    else:
-        _pause_file(cfg).unlink(missing_ok=True)
+        staged = path.with_name(f"{path.name}.{os.getpid()}")
+        staged.write_text(json.dumps({"pid": os.getpid(), "reason": reason}, ensure_ascii=False), encoding="utf-8")
+        staged.replace(path)  # 書きかけを status に読ませない
+    elif paused_reason(cfg, os.getpid()):
+        path.unlink(missing_ok=True)
     return reason
 
 
