@@ -83,17 +83,21 @@ def run(cfg: Config) -> None:
     detector = Detector()
     stops: list[subprocess.Popen] = []
     print("watch 開始", flush=True)
-    while True:
-        # 終わった stop を回収する（常駐し続けるので、回収しないと defunct が残る）
-        stops = [p for p in stops if p.poll() is None]
-        state = recorder.load_state(cfg)
-        session = state["session_id"] if state else None
-        action = detector.step(time.monotonic(), detect.mic_in_use(cfg.meeting_apps), session)
-        if action == "start":
-            _start(cfg)
-        elif action == "stop":
-            stops.append(_stop(cfg, session))
-        time.sleep(POLL_SEC)
+    try:
+        while True:
+            # 終わった stop を回収する（常駐し続けるので、回収しないと defunct が残る）
+            stops = [p for p in stops if p.poll() is None]
+            state = recorder.load_state(cfg)
+            session = state["session_id"] if state else None
+            action = detector.step(time.monotonic(), detect.mic_in_use(cfg.meeting_apps), session)
+            if action == "start":
+                _start(cfg)
+            elif action == "stop":
+                stops.append(_stop(cfg, session))
+            time.sleep(POLL_SEC)
+    finally:
+        # SIGTERM（無効化、再起動、ログアウト）で止まったときは、この行が無ければログに何も残らない
+        print(f"watch 終了: {datetime.now():%Y-%m-%d %H:%M:%S}", flush=True)
 
 
 def _start(cfg: Config) -> None:

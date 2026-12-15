@@ -1,3 +1,11 @@
+import io
+import re
+import signal
+from contextlib import redirect_stdout
+
+import pytest
+
+from scriba.meeting import watch
 from scriba.meeting.watch import Detector
 
 
@@ -54,3 +62,33 @@ def test_manual_session_in_meeting_is_stopped_at_end():
 def test_recording_outside_meeting_is_left_alone():
     d = Detector(start_sec=4, stop_sec=10)
     assert _run(d, [(0, False, "m1"), (100, False, "m1")]) == []
+
+
+def _run_watch(cfg, monkeypatch, then):
+    """watch の常駐を 1 周だけ回し、待つところで then を呼ぶ。ログに出た行を返す。"""
+    handlers = {}
+    monkeypatch.setattr(watch.signal, "signal", lambda sig, handler: handlers.__setitem__(sig, handler))
+    monkeypatch.setattr(watch.detect, "mic_in_use", lambda apps: False)
+    monkeypatch.setattr(watch.recorder, "load_state", lambda cfg: None)
+    monkeypatch.setattr(watch.time, "sleep", lambda sec: then(handlers))
+    out = io.StringIO()
+    with redirect_stdout(out), pytest.raises(BaseException) as ended:
+        watch.run(cfg)
+    return out.getvalue(), ended.value
+
+
+def test_watch_logs_when_it_is_terminated(cfg, monkeypatch):
+    log, ended = _run_watch(cfg, monkeypatch, lambda handlers: handlers[signal.SIGTERM](signal.SIGTERM, None))
+
+    assert isinstance(ended, SystemExit) and ended.code == 0
+    assert re.search(r"^watch 終了: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", log, re.M)
+
+
+def test_watch_logs_when_it_fails(cfg, monkeypatch):
+    def fail(handlers):
+        raise OSError("boom")
+
+    log, ended = _run_watch(cfg, monkeypatch, fail)
+
+    assert isinstance(ended, OSError)  # 例外はそのまま上げ、トレースバックをログに残す
+    assert re.search(r"^watch 終了: ", log, re.M)
