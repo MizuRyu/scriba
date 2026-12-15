@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import time
 from contextlib import redirect_stdout
@@ -392,6 +393,13 @@ def _status(monkeypatch) -> str | None:
     return next((line for line in out.getvalue().splitlines() if line.startswith("常時録音")), None)
 
 
+def _dead_pid() -> int:
+    """終わったプロセスの pid（落ちた常駐の代わり）。"""
+    proc = subprocess.Popen([sys.executable, "-c", ""])
+    proc.wait()
+    return proc.pid
+
+
 def _mark_as(monkeypatch, cfg: Config, pid: int, reason: str) -> None:
     """pid の常駐が入力を閉じた印を残す。"""
     with monkeypatch.context() as m:
@@ -405,7 +413,8 @@ def test_status_tells_when_the_input_is_closed(tmp_path, monkeypatch):
     cfg = Config(base_dir=tmp_path, listen_pause_on_battery=True, listen_pause_idle_min=30)
     world = _World(monkeypatch, "2026-01-05T05:00:00")
     world.probe = lambda: _status(monkeypatch)
-    _mark_as(monkeypatch, cfg, os.getpid() + 1, "電池で動いています")  # 前回の常駐が入力を閉じたまま落ちた
+    crashed = _dead_pid()
+    _mark_as(monkeypatch, cfg, crashed, "電池で動いています")  # 前回の常駐が入力を閉じたまま落ちた
 
     world.run(cfg, [
         ("給電", 5, {"typing": True}),
@@ -425,7 +434,7 @@ def test_status_tells_when_the_input_is_closed(tmp_path, monkeypatch):
         "電池のまま停止": "常時録音: 一時停止中（電池で動いています）",
     }
     assert _status(monkeypatch) == "常時録音: 動作中"  # 止まった後に一時停止の印を残さない
-    assert not resident._pause_file(cfg, os.getpid() + 1).exists()  # 落ちた常駐の印は次の起動で消す
+    assert not resident._pause_file(cfg, crashed).exists()  # 落ちた常駐の印は次の起動で消す
 
 
 def test_status_ignores_a_mark_when_no_resident_runs(tmp_path, monkeypatch):
@@ -443,6 +452,35 @@ def test_status_treats_an_unreadable_mark_as_none(tmp_path, monkeypatch, capsys)
 
     assert _status(monkeypatch) == "常時録音: 動作中"
     assert "一時停止の印を読めません" in capsys.readouterr().err
+
+
+def test_starting_keeps_the_marks_of_residents_still_running(tmp_path, monkeypatch):
+    """listen on が重なると、後から起動した常駐の掃除が、先に入力を閉じた常駐の印より後に走る。"""
+    monkeypatch.setenv("SCRIBA_HOME", str(tmp_path))
+    running = os.getppid()  # 動いているほかの常駐の代わり
+    monkeypatch.setattr(resident, "running_pid", lambda cfg: running)
+    cfg = Config(base_dir=tmp_path)
+    _mark_as(monkeypatch, cfg, running, "電池で動いています")
+
+    _World(monkeypatch, "2026-01-05T14:00:00").run(cfg, [("後から起動した常駐", 1, {"typing": True})])
+
+    assert _status(monkeypatch) == "常時録音: 一時停止中（電池で動いています）"
+
+
+def test_starting_removes_only_pause_marks(tmp_path, monkeypatch):
+    cfg = Config(base_dir=tmp_path)
+    crashed = _dead_pid()
+    _mark_as(monkeypatch, cfg, crashed, "電池で動いています")
+    staged = tmp_path / f"listen_paused.{crashed}.tmp"  # 書きかけで落ちた
+    staged.write_text("電池で動いています", encoding="utf-8")
+    unrelated = [tmp_path / name for name in ("listen_paused.bak", f"listen_paused.{crashed}.bak", "listen_paused.12a")]
+    for path in unrelated:
+        path.write_text("x", encoding="utf-8")
+
+    _World(monkeypatch, "2026-01-05T14:00:00").run(cfg, [("起動", 1, {"typing": True})])
+
+    assert not resident._pause_file(cfg, crashed).exists() and not staged.exists()
+    assert all(path.exists() for path in unrelated)
 
 
 def test_old_resident_ending_keeps_the_mark_of_the_new_one(tmp_path, monkeypatch):

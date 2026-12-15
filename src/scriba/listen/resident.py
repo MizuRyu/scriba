@@ -8,6 +8,7 @@ listen_pause_on_battery を設定すると、電池で動いている間は、�
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -26,6 +27,7 @@ from scriba.notify import notify
 from scriba.recording import recorder
 
 POLL_SEC = 3
+_MARK_NAME = re.compile(r"listen_paused\.(\d+)(\.tmp)?")  # _pause_file の印と、その書きかけ
 STALL_SEC = 10  # 音声がこれだけ届かなければ、デバイスが消えたとみなして開き直す
 
 
@@ -153,8 +155,11 @@ def _mark_paused(cfg: Config, reason: str | None) -> None:
 
 
 def _clear_old_marks(cfg: Config) -> None:
-    """落ちた常駐や止まる途中の常駐が残した印を消す。status は読まないが、残すと溜まる。"""
+    """落ちた常駐が残した印を消す。status は読まないが、残すと溜まる。動いている常駐（止まる途中も含む）の印は残す。"""
     for path in cfg.base_dir.glob("listen_paused.*"):
+        mark = _MARK_NAME.fullmatch(path.name)
+        if not mark or recorder._alive(int(mark.group(1))):
+            continue
         try:
             path.unlink(missing_ok=True)
         except OSError as e:
