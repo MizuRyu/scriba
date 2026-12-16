@@ -386,7 +386,7 @@ source_session: 20260706-091500
 ### 操作
 - `scriba watch on | off | toggle`。`scriba status` の1行目に有効/無効を出す
 - 録音プロセスはマイクの許可を起動元から受け継ぐ。マイクの許可を持つアプリ（Raycast など）から有効にする
-- ログ: `{base_dir}/logs/watch.log`
+- ログ: `{base_dir}/logs/watch.log`。止まるときは理由によらず `watch 終了: 時刻` を出し、例外ならその後にトレースバックが続く
 
 ### 設定
 - `meeting_apps`: 会議中とみなすアプリ（例: Zoom を加えるなら `["com.microsoft.teams", "us.zoom.xos"]`）
