@@ -89,17 +89,12 @@ def start(cfg: Config, mode: str) -> str:
     }
     (session / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # カレンダー照合
-    cal_result = enrich.try_match_on_start(cfg, session_id)
-    if cal_result and cal_result["match"] == "ambiguous":
-        print("複数の予定が見つかりました:")
-        for i, ev in enumerate(cal_result["candidates"], 1):
-            s = calendar.to_local(calendar.parse_utc(ev["start"])).strftime("%H:%M")
-            e = calendar.to_local(calendar.parse_utc(ev["end"])).strftime("%H:%M")
-            print(f"  {i}. {ev['subject']} ({s}-{e})")
-        print("後から scriba title で設定してください")
-    elif cal_result and cal_result["match"] == "exact":
-        print(f"会議: {cal_result['event']['subject']}")
+    # 録音プロセスは起動済みで、state.json はまだ無い。ここで例外を通すと scriba stop で止められない録音が残る。
+    # 予定は後から scriba enrich / title で付け直せるので、どの失敗でも予定なしとして続ける
+    try:
+        _announce_calendar_match(cfg, session_id)
+    except Exception as e:
+        print(f"警告: 予定と照合できませんでした（後から scriba enrich でやり直せます）: {e!r}", file=sys.stderr)
 
     cfg.state_file.write_text(json.dumps({
         "session_id": session_id,
@@ -112,6 +107,19 @@ def start(cfg: Config, mode: str) -> str:
 
     notify("Scriba", f"録音開始（{mode}）: {session_id}")
     return session_id
+
+
+def _announce_calendar_match(cfg: Config, session_id: str) -> None:
+    cal_result = enrich.try_match_on_start(cfg, session_id)
+    if cal_result and cal_result["match"] == "ambiguous":
+        print("複数の予定が見つかりました:")
+        for i, ev in enumerate(cal_result["candidates"], 1):
+            s = calendar.to_local(calendar.parse_utc(ev["start"])).strftime("%H:%M")
+            e = calendar.to_local(calendar.parse_utc(ev["end"])).strftime("%H:%M")
+            print(f"  {i}. {ev['subject']} ({s}-{e})")
+        print("後から scriba title で設定してください")
+    elif cal_result and cal_result["match"] == "exact":
+        print(f"会議: {cal_result['event']['subject']}")
 
 
 def stop(cfg: Config, only_session: str | None = None) -> str:

@@ -284,7 +284,7 @@ Whisper幻聴で発生する同一フレーズの異常連続（「いけない�
 予定表から会議タイトル・案件・組織を推定し、文字起こしファイルの frontmatter に付加する。後続の処理が推測なしで扱える状態をつくる。詳細は [06](06-calendar-enrich.md)。
 
 ### 予定データの取得
-取得元はアダプタで選ぶ（`calendar_source`）。`json`（外部が書き出したイベント形式のファイル）と `ics`（.ics ファイルまたは iCal URL）。
+取得元はアダプタで選ぶ（`calendar_source`）。`json`（外部が書き出したイベント形式のファイル）、`ics`（.ics ファイルまたは iCal URL）、`gws`（公式の Google Workspace CLI で読む Google カレンダー）。
 
 ### 照合ロジック
 - `scriba start` 時刻と予定の開始時刻を比較（±10分以内）
