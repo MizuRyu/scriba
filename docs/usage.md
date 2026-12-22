@@ -53,6 +53,15 @@ scriba listen on | off | toggle   # 常時録音
 
 自分が一言も話さなかった会議では、`scriba merge <id> --track system` かビューアの「相手のみ」で mic トラックを外せる。
 
+## 会議画面も保存する
+
+`config.toml` の先頭で `capture_screen = true` を指定すると、手動・自動の会議録音中だけ、変化後に安定した画面を JPEG で保存する。既定は無効。常時録音では取得しない。
+
+- 参加者の同意と資料の保存・転送範囲を確認し、起動元アプリに macOS の画面収録を許可する。初回と同梱ソースの変更時は Swift 6 の `swiftc` が必要。画面取得に失敗しても録音は継続する。権限不足などの診断はセッションの `screen.log` に残る。
+- Teams と Zoom のデスクトップ版、Chrome・Edge・ego lite の Teams と Google Meet に対応。現在の Space にある会議ウィンドウのうち、初回検出時に最大のものを選ぶ。別タブへの切り替え、最小化、別 Space への移動中は対象外。判定にはウィンドウ名を使うため、誤判定や短時間の表示の見逃しがあり得る。
+- **保存対象はウィンドウ全体**。参加者の映像や名前、会議内のチャットも含み得る。停止後に Apple Vision で文字を認識し、資料と推定した画像だけを転送する。分類は推定のため、カメラ映像や操作画面が転送対象に入る可能性がある。
+- 新しい録音と重なった場合は文字認識と転送を延期する。録音終了後の `scriba export <id> --project <案件>` で再試行できる。原本は不採用分も含めて保持する。`cleanup_target = "all"` の場合だけ、保持期間後にセッションごと削除する。
+
 ## 自動録音
 
 ```bash
@@ -176,6 +185,7 @@ keywords = ["ACME"]
 ## 転送（任意）
 
 案件が決まったセッションの combined を `{export_dir}/{export_subdir}` にコピーする。`export_dir` が未設定なら転送しない。
+画面の採用がある場合は、同じ場所に本文と同名の `.screens/` を先に配置する。採用した JPEG とその索引 `ocr.json` を収録し、本文は変更しない。
 
 ```toml
 export_dir = "~/notes/inbox"
@@ -202,6 +212,9 @@ export_subdir = "transcript/{project}"   # 既定
 | `language` | `ja` | 文字起こしの言語 |
 | `transcribe_on_stop` | `true` | record-only の stop 時にまとめて文字起こしする |
 | `capture_mic` | `false` | マイクを併録して 2 トラックにする |
+| `capture_screen` | `false` | 会議中の画面取得と停止後の文字認識を有効にする |
+| `screen_interval` | `3` | 画面の変化を確認する間隔。1〜86400 秒の整数 |
+| `screen_max_frames` | `200` | 1 会議で保存する画像の上限。正の整数で最大 200 枚 |
 | `session_format` | `%Y%m%d-%H%M%S` | セッション ID（strftime） |
 | `retention_days` | `7` | WAV の保持日数 |
 | `cleanup_target` | `chunks` | `chunks`（WAV だけ削除）\| `all`（セッションごと削除） |
@@ -247,6 +260,7 @@ Haas の用語には `word: Haas=ハース` の形で読みも指定できる。
 {base_dir}/
 ├── config.toml
 ├── dict.yaml
+├── bin/scriba-screen-<hash>     # 画面取得と文字認識の実行ファイル
 ├── models/speech-0.14.0/         # 検証済みの実行ファイルと共有ライブラリ
 ├── state.json                   # 録音中の状態
 ├── watch.json                   # 自動録音の常駐プロセス
@@ -259,6 +273,8 @@ Haas の用語には `word: Haas=ハース` の形で読みも指定できる。
 └── sessions/{session_id}/
     ├── meta.json
     ├── chunks/                  # system_000.wav / mic_000.wav（retention_days 後に削除）
+    ├── screen.log               # 画面処理の診断
+    ├── screens/                 # slide-00001.jpg などの原本、events.jsonl、ocr.json
     └── transcripts/
         ├── system_000.json ...  # 認識結果（mic は .vad.json も）
         └── yymmdd_hhmm[_会議名].txt   # combined（話者ラベル付きの最終テキスト）

@@ -3,6 +3,7 @@
 ## 環境
 
 - macOS（Apple Silicon）。会議アプリの検知が CoreAudio を、録音が PortAudio を読むため、テストも macOS で動かす
+- 画面取得のテストには Swift 6 の `swiftc` が必要。macOS 14.2 をターゲットにコンパイルし、合成画像で差分判定と Apple Vision の文字認識を検証する。画面収録の許可は不要
 - Python と依存は [uv](https://docs.astral.sh/uv/) が管理する（`uv.lock` を追跡する）
 - 周辺ツールは `nix develop`（[flake.nix](../flake.nix)）で揃う: uv、just、lefthook、gitleaks、ffmpeg、switchaudio-osx、zip。nix を使わないなら Homebrew で同じものを入れる
 - BlackHole 2ch はドライバなので nix では入れない（`brew install blackhole-2ch`）

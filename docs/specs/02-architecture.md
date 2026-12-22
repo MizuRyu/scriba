@@ -77,6 +77,7 @@
 ## 状態管理
 
 - 録音プロセス・ワーカーの PID と切り替え前の出力デバイスを `{base_dir}/state.json` に保存
+- 会議画面の取得を開始した場合だけ `screen_pid` を追加する。Swift の常駐プロセスが録音 PID の終了を監視する
 - 録音中かどうかは state.json の有無 + 録音プロセスの生存確認で判定
 - セッション = 1回のstart〜stopを1セッションとして管理
 - 常時録音（listen）は state.json を使わない。常駐プロセスの PID と起動 ID を `{base_dir}/listen.json` に持ち、セッションは `{base_dir}/listen/` に置く（[ADR-007](../adr/007-listen-resident.md)）
@@ -93,6 +94,7 @@
 │       │   ├── system_000.wav       # 相手の声（BlackHole 2ch。旧名 teams_000.wav）
 │       │   ├── mic_000.wav          # 自分の声（外部マイク）
 │       │   └── ...
+│       ├── screens/                 # 任意。JPEG 原本、events.jsonl、停止後の ocr.json
 │       ├── transcripts/
 │       │   ├── system_000.json
 │       │   ├── mic_000.json / mic_000.vad.json
@@ -110,6 +112,8 @@
 ## 実装言語
 
 Python 3.11+。依存は uv が管理する。録音、ワーカー、自動録音、常時録音は別プロセス。ビューアは Python 標準ライブラリの HTTP サーバーと HTML / CSS / JavaScript を使う。
+
+画面取得と文字認識には同梱の Swift 6 ソースを使う。利用時に Apple Silicon・macOS 14.2 向けにコンパイルし、ソースの SHA-256 ごとに `{base_dir}/bin/` へキャッシュする。
 
 ## モデルの実行
 

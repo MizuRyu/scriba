@@ -17,6 +17,9 @@ src/scriba/
     capture.py        録音プロセス本体（sounddevice）、無音検知、自動停止の判定
     audio.py          出力デバイスの検証と切り替え（switchaudio-osx）
     autostop.py       自動停止に使う mic の発話判定
+  screen/           会議画面の取得と停止後の文字認識
+    __init__.py       Swift のコンパイル・キャッシュ、起動・停止、OCR の実行と延期
+    scriba_screen.swift  watch で対象選定・差分判定・JPEG 保存、ocr で Vision 認識・分類・索引生成
   transcription/    文字起こし
     transcriber.py    Haas / mlx-whisper の呼び出し、トラックのマージ、combined のファイル名
     haas.py           speech.cpp の取得・検証、Haas と Cohere Transcribe の認識と発話検出
@@ -40,6 +43,7 @@ src/scriba/
     server.py         `view --serve` の HTTP サーバーと編集 API
     templates/ static/
 tests/              pytest。golden/ は CLI と viewer の出力の期待値
+  ScreenTests.swift   test_screen.py から合成画像で実行する Swift の単体テスト
 raycast/            Raycast の Script Command
 docs/               specs/ adr/ research/ usage.md development.md DESIGN.md
 images/             README の画像（アイコンの原本 SVG と PNG、画面の画像、デモ動画）
