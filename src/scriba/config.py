@@ -25,6 +25,9 @@ class Config:
     # liveでマイクも併録し[自分]/[相手]を分離する。falseならsystem単一トラック
     # （自分の声は記録されない）
     capture_mic: bool = False
+    capture_screen: bool = False
+    screen_interval: int = 3
+    screen_max_frames: int = 200
     # F3: 保存先
     session_format: str = "%Y%m%d-%H%M%S"
     # F4: クリーンアップ

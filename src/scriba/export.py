@@ -6,11 +6,14 @@ export_dir が未設定なら転送も未転送の数え上げもしない
 """
 
 import json
+import os
 import shutil
+import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from scriba import classify
+from scriba import classify, screen
 from scriba.config import Config
 from scriba.notify import notify
 
@@ -39,9 +42,21 @@ def export_session(cfg: Config, session_id: str, project_override: str | None = 
 
     dest_dir = Path(cfg.export_dir).expanduser() / cfg.export_subdir.format(project=project)
 
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    if not screen.finalize_session(cfg, session_id):
+        return {"skipped": True, "reason": "screen OCR pending"}
+
     dest_path = dest_dir / combined.name
-    shutil.copy2(combined, dest_path)
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest_dir) as staging:
+            tmp = Path(staging) / "transcript.tmp"
+            shutil.copy2(combined, tmp)
+            # 転送先は .txt の出現を合図に処理を始める。
+            _publish_screens(session, dest_path)
+            os.replace(tmp, dest_path)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"警告: 転送を延期します: {e}", file=sys.stderr)
+        return {"skipped": True, "reason": "export failed"}
 
     meta["exported_at"] = datetime.now().isoformat(timespec="seconds")
     meta["exported_to"] = str(dest_path)
@@ -54,6 +69,43 @@ def export_session(cfg: Config, session_id: str, project_override: str | None = 
         classify.record_rule(cfg, title, project)
 
     return {"path": str(dest_path), "project": project}
+
+
+def _publish_screens(session: Path, transcript: Path) -> None:
+    directory = session / "screens"
+    index = directory / "ocr.json"
+    bundle = transcript.with_suffix(".screens")
+    if not index.is_file() and not bundle.exists():
+        return
+    data = json.loads(index.read_text(encoding="utf-8"))
+    if data["schema_version"] != 1 or data["session_id"] != session.name:
+        raise ValueError("画面索引の形式またはセッションが一致しません")
+    frames = [frame for frame in data["frames"] if frame["adopted"] is True]
+    data["frames"] = frames
+    for frame in frames:
+        name = frame["file"]
+        if Path(name).name != name or Path(name).suffix != ".jpg" or (directory / name).is_symlink():
+            raise ValueError("画面ファイル名が不正です")
+    if bundle.exists():
+        # 前回 .screens 確定後に中断した場合のみ、同じ組み合わせで再開する。
+        if json.loads((bundle / "ocr.json").read_text(encoding="utf-8")) != data:
+            raise ValueError("転送先に別の画面索引があります")
+        if not all((bundle / frame["file"]).is_file() for frame in frames):
+            raise ValueError("転送先の画面が不足しています")
+        return
+    if not frames:
+        return
+    tmp = bundle.with_name(f".{bundle.name}.tmp")
+    tmp.mkdir()
+    try:
+        for frame in frames:
+            name = frame["file"]
+            shutil.copy2(directory / name, tmp / name)
+        (tmp / "ocr.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, bundle)
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp)
 
 
 def _classify(cfg: Config, meta: dict) -> str | None:

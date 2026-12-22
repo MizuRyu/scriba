@@ -44,6 +44,20 @@ def test_cleanup_target_all_removes_session(tmp_path):
     assert not sdir.exists()
 
 
+@pytest.mark.parametrize("target", ["chunks", "all"])
+def test_cleanup_only_deletes_original_screens_with_whole_session(cfg, target):
+    cfg.cleanup_target = target
+    session = _make_session(cfg, "demo")
+    image = session / "screens/slide-00001.jpg"
+    image.parent.mkdir()
+    image.write_bytes(b"image")
+    old = time.time() - 30 * 86400
+    os.utime(session, (old, old))
+    recorder.cleanup(cfg)
+    assert not (session / "chunks/teams_000.wav").exists()
+    assert image.exists() == (target == "chunks")
+
+
 def test_cleanup_skips_untranscribed(tmp_path, capsys):
     """未文字起こしのWAVがあるセッションはスキップ（音声を守る）。"""
     cfg = Config(base_dir=tmp_path, retention_days=7)

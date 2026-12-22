@@ -1,4 +1,5 @@
 import json
+import os
 
 from scriba import export
 from scriba.config import Config
@@ -73,3 +74,101 @@ def test_without_export_dir_nothing_is_exported_or_counted(tmp_path):
         "skipped": True, "reason": "export_dir not set",
     }
     assert export.list_unexported(cfg) == []
+
+
+def test_screens_published_before_unchanged_transcript(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _make_session(cfg, "demo", meta={})
+    screens = cfg.session_dir("demo") / "screens"
+    screens.mkdir()
+    frames = [{"adopted": keep, "file": f"slide-{i:05}.jpg"} for i, keep in enumerate([True, False], 1)]
+    for frame in frames:
+        (screens / frame["file"]).write_bytes(b"image")
+    index = {"schema_version": 1, "session_id": "demo", "frames": frames}
+    (screens / "ocr.json").write_text(json.dumps(index))
+    dest = tmp_path / "inbox/transcript/acme"
+    bundle = dest / "combined.screens"
+    transcript = dest / "combined.txt"
+    original = b"\xef\xbb\xbftext\r\n"
+    (cfg.session_dir("demo") / "transcripts/combined.txt").write_bytes(original)
+    replace = os.replace
+    published = []
+
+    def observe(src, dst):
+        if dst == bundle:
+            assert src == dest / ".combined.screens.tmp"
+            assert not transcript.exists()
+            published.append("screens")
+        if dst == transcript:
+            assert bundle.is_dir()
+            published.append("text")
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", observe)
+    export.export_session(cfg, "demo", "acme")
+    assert published == ["screens", "text"]
+    assert transcript.read_bytes() == original
+    assert sorted(p.name for p in bundle.iterdir()) == ["ocr.json", "slide-00001.jpg"]
+    assert json.loads((bundle / "ocr.json").read_text()) == {**index, "frames": frames[:1]}
+    assert json.loads((screens / "ocr.json").read_text()) == index
+
+
+def test_no_adopted_frames_exports_only_text(tmp_path):
+    cfg = _cfg(tmp_path)
+    _make_session(cfg, "demo", meta={})
+    screens = cfg.session_dir("demo") / "screens"
+    screens.mkdir()
+    (screens / "ocr.json").write_text(json.dumps({
+        "schema_version": 1, "session_id": "demo", "frames": [{"adopted": False}],
+    }))
+    export.export_session(cfg, "demo", "acme")
+    assert [p.name for p in (tmp_path / "inbox/transcript/acme").iterdir()] == ["combined.txt"]
+
+
+def test_pending_screens_block_export_until_retry(tmp_path):
+    cfg = _cfg(tmp_path)
+    _make_session(cfg, "demo", meta={})
+    session = cfg.session_dir("demo")
+    screens = session / "screens"
+    screens.mkdir()
+    (screens / "events.jsonl").write_text("{}\n")
+    (screens / "slide-00001.jpg").write_bytes(b"image")
+    cfg.state_file.write_text(json.dumps({"session_id": "next", "record_pid": os.getpid()}))
+    assert export.export_session(cfg, "demo", "acme")["skipped"]
+    assert "exported_at" not in json.loads((session / "meta.json").read_text())
+    assert not (tmp_path / "inbox").exists()
+    cfg.state_file.unlink()
+    (screens / "ocr.json").write_text(json.dumps({
+        "schema_version": 1, "session_id": "demo", "frames": [{"adopted": True, "file": "slide-00001.jpg"}],
+    }))
+    assert export.export_session(cfg, "demo", "acme")["project"] == "acme"
+
+
+def test_interrupted_publication_retries_with_matching_screens(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    _make_session(cfg, "demo", meta={})
+    session = cfg.session_dir("demo")
+    screens = session / "screens"
+    screens.mkdir()
+    image = screens / "slide-00001.jpg"
+    (screens / "ocr.json").write_text(json.dumps({
+        "session_id": "demo", "schema_version": 1, "frames": [{"adopted": True, "file": image.name}],
+    }))
+    dest = tmp_path / "inbox/transcript/acme"
+    assert export.export_session(cfg, "demo", "acme")["skipped"]
+    assert not list(dest.iterdir())
+    image.write_bytes(b"image")
+    replace = os.replace
+
+    def interrupt(src, dst):
+        if dst.suffix == ".txt":
+            raise OSError("interrupted")
+        replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", interrupt)
+        assert export.export_session(cfg, "demo", "acme")["skipped"]
+    assert "exported_at" not in json.loads((session / "meta.json").read_text())
+    assert [p.name for p in dest.iterdir()] == ["combined.screens"]
+    assert export.export_session(cfg, "demo", "acme")["project"] == "acme"
+    assert (dest / "combined.txt").read_text() == "本文"

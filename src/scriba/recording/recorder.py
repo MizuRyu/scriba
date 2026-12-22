@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from datetime import datetime
 
-from scriba import calendar, enrich
+from scriba import calendar, enrich, screen
 from scriba.recording import audio
 from scriba.transcription import transcriber
 from scriba.config import Config
@@ -96,14 +96,27 @@ def start(cfg: Config, mode: str) -> str:
     except Exception as e:
         print(f"警告: 予定と照合できませんでした（後から scriba enrich でやり直せます）: {e!r}", file=sys.stderr)
 
-    cfg.state_file.write_text(json.dumps({
+    state = {
         "session_id": session_id,
         "mode": mode,
         "record_pid": record.pid,
         "worker_pid": worker_pid,
         "prev_output": prev_output,
         "started_at": meta["started_at"],
-    }, ensure_ascii=False), encoding="utf-8")
+    }
+    # 初回コンパイル中も停止可能にする。stop が state を解放した後に別の録音が
+    # 始まっても、その state を上書きしないよう同じファイル記述子を使う。
+    with cfg.state_file.open("w", encoding="utf-8") as state_file:
+        state_file.write(json.dumps(state, ensure_ascii=False))
+        if cfg.capture_screen is True and cfg.sessions_name == "sessions":
+            state_file.flush()
+            pid = screen.start_process(cfg, session, record, meta["started_at"])
+            if record.poll() is not None:
+                return session_id
+            if pid:
+                state["screen_pid"] = pid
+                state_file.seek(0)
+                state_file.write(json.dumps(state, ensure_ascii=False))
 
     notify("Scriba", f"録音開始（{mode}）: {session_id}")
     return session_id
@@ -131,6 +144,7 @@ def stop(cfg: Config, only_session: str | None = None) -> str:
         raise RecorderError(f"録音中のセッションが {only_session} ではないため停止しません")
     session = cfg.session_dir(session_id)
 
+    screen.request_stop(session, state.get("screen_pid"))
     # SIGINTで録音プロセスに書き込み中チャンクを確定させる
     _terminate(state["record_pid"], sig=signal.SIGINT)
     audio.restore_output(state.get("prev_output"))
@@ -139,8 +153,8 @@ def stop(cfg: Config, only_session: str | None = None) -> str:
     if unsaved:
         notice, error = unsaved
         _terminate(state.get("worker_pid"))
-        shutil.rmtree(session, ignore_errors=True)
         _release_state(cfg, session_id)
+        _discard_session(session)
         notify("Scriba", notice)
         raise RecorderError(error)
 
@@ -177,6 +191,7 @@ def stop(cfg: Config, only_session: str | None = None) -> str:
             transcriber.transcribe_session(cfg, session_id)
             notify("Scriba", "文字起こし完了")
 
+    screens_ready = screen.wait_stopped(session) and screen.finalize_session(cfg, session_id)
     if timed_out:
         print("タイムアウト停止のため enrich/export をスキップしました。確認してから scriba enrich / scriba export を実行してください。")
     else:
@@ -187,7 +202,7 @@ def stop(cfg: Config, only_session: str | None = None) -> str:
 
         # auto export（title+enrich確定時のみ）
         meta = json.loads((session / "meta.json").read_text(encoding="utf-8"))
-        if meta.get("title") and meta.get("enrich"):
+        if screens_ready and meta.get("title") and meta.get("enrich"):
             from scriba import export as _export
             ex_result = _export.export_session(cfg, session_id)
             if ex_result and not ex_result.get("skipped"):
@@ -221,11 +236,12 @@ def discard(cfg: Config, session_id: str | None = None) -> str:
     if state and (session_id is None or session_id == state["session_id"]):
         # 録音中セッションの破棄: 録音プロセス/workerを止めて消す
         sid = state["session_id"]
+        screen.request_stop(cfg.session_dir(sid), state.get("screen_pid"))
         _terminate(state["record_pid"], sig=signal.SIGINT)
-        _terminate(state.get("worker_pid"))
         audio.restore_output(state.get("prev_output"))
-        cfg.state_file.unlink(missing_ok=True)
-        shutil.rmtree(cfg.session_dir(sid), ignore_errors=True)
+        _terminate(state.get("worker_pid"))
+        _release_state(cfg, sid)
+        _discard_session(cfg.session_dir(sid))
         notify("Scriba", f"録音を中止して破棄: {sid}")
         return sid
 
@@ -238,8 +254,14 @@ def discard(cfg: Config, session_id: str | None = None) -> str:
     target = cfg.session_dir(session_id)
     if not target.exists():
         raise RecorderError(f"セッションが見つかりません: {session_id}")
-    shutil.rmtree(target)
+    _discard_session(target)
     return session_id
+
+
+def _discard_session(session: Path) -> None:
+    if not screen.wait_stopped(session):
+        raise RecorderError("画面処理の終了を確認できないため、セッションを保持しました")
+    shutil.rmtree(session)
 
 
 def cleanup(cfg: Config) -> list[str]:
@@ -262,6 +284,8 @@ def cleanup(cfg: Config) -> list[str]:
             print(f"スキップ（未文字起こし）: {session.name} — scriba transcribe {session.name} で処理してください")
             continue
         if cfg.cleanup_target == "all":
+            if not screen.wait_stopped(session):
+                continue
             shutil.rmtree(session)
             removed.append(f"{session.name} (all)")
         else:
