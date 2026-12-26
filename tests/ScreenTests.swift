@@ -123,8 +123,8 @@ private func testClassification() throws {
     func block(_ text: String, _ y: Double, _ x: Double = 0.2) -> Block {
         Block(text: text, box: CGRect(x: x, y: y, width: 0.1, height: 0))
     }
-    func frame(_ blocks: [Block]) -> Frame {
-        Frame(event, appearances: [], blocks: blocks, layout: (0.8, 0.01))
+    func frame(_ blocks: [Block], layout: (Double, Double, Double) = (0.8, 0.01, 0.0), faces: Int = 0) -> Frame {
+        Frame(event, appearances: [], blocks: blocks, layout: layout, faces: faces)
     }
     let visual = frame([block("上", 0.94), block("下", 0.059), block("資料の見出し", 0.93), block("図", 0.06)])
     try check(visual.text == "資料の見出し\n図" && visual.title_guess == "資料の見出し" && visual.char_count == 7,
@@ -136,6 +136,18 @@ private func testClassification() throws {
     try check(text.kind == "text" && text.adopted && !text.read_image_recommended, "text")
     let ui = frame([block("会議", 0.5)])
     try check(ui.kind == "camera_or_ui" && !ui.adopted && !ui.read_image_recommended, "camera")
+    let gallery = frame([block("ギャラリー", 0.96), block("参加者 1", 0.7), block("参加者 2", 0.5),
+                         block("参加者 3", 0.3), block("参加者 4", 0.2)])
+    try check(gallery.kind == "camera_or_ui" && !gallery.adopted, "gallery idle")
+    let facesFrame = frame([block("参加者 A", 0.7), block("参加者 B", 0.5), block("参加者 C", 0.3), block("参加者 D", 0.2)],
+                           faces: 2)
+    try check(facesFrame.kind == "camera_or_ui" && !facesFrame.adopted, "static camera faces")
+    let darkRoster = frame([block("参加者 A", 0.7), block("参加者 B", 0.5), block("参加者 C", 0.3), block("参加者 D", 0.2)],
+                           layout: (0.75, 0.02, 0.72))
+    try check(darkRoster.kind == "camera_or_ui" && !darkRoster.adopted, "dark avatar roster")
+    let darkDiagram = frame([block("共有中", 0.96), block("構成図の全体像", 0.7)],
+                            layout: (0.65, 0.09, 0.0))
+    try check(darkDiagram.kind == "visual" && darkDiagram.adopted, "dark diagram preserved")
 }
 
 private func testOCR(_ dir: URL) throws {
@@ -154,7 +166,7 @@ private func testOCR(_ dir: URL) throws {
         try ocr(dir: dir, duration: 65) { _, event, appearances in
             let recording = #"{"session_id":"next","record_pid":\#(getpid())}"#
             try Data(recording.utf8).write(to: state)
-            return Frame(event, appearances: appearances, blocks: [], layout: (0, 0))
+            return Frame(event, appearances: appearances, blocks: [], layout: (0, 0, 0))
         }
         throw Failure("published incomplete OCR")
     } catch let error as Failure where error.message.contains("録音中") {}

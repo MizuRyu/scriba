@@ -271,19 +271,23 @@ func watch(dir: URL, recordPid: pid_t, start: Double, interval: Int, limit: Int)
 }
 
 extension Signature {
-    var layout: (flat: Double, edge: Double) {
+    var layout: (flat: Double, edge: Double, dark: Double) {
         var colors = [Int: Int]()
         var edges = 0
+        var dark = 0
         for i in stride(from: 0, to: rgb.count, by: 4) {
-            let key = Int(rgb[i] >> 4) * 256 + Int(rgb[i+1] >> 4) * 16 + Int(rgb[i+2] >> 4)
+            let r = Int(rgb[i]), g = Int(rgb[i + 1]), b = Int(rgb[i + 2])
+            let key = (r >> 4) * 256 + (g >> 4) * 16 + (b >> 4)
             colors[key, default: 0] += 1
+            if max(r, g, b) < 55 && (max(r, g, b) - min(r, g, b)) < 16 { dark += 1 }
             func edge(_ j: Int) -> Bool {
                 (0..<3).contains { abs(Int(rgb[i+$0]) - Int(rgb[j+$0])) >= 40 }
             }
             if i % 256 != 0 && edge(i - 4) { edges += 1 }
             if i >= 256 && edge(i - 256) { edges += 1 }
         }
-        return (Double(colors.values.max() ?? 0) / (64 * 36), Double(edges) / (63 * 36 + 64 * 35))
+        return (Double(colors.values.max() ?? 0) / (64 * 36), Double(edges) / (63 * 36 + 64 * 35),
+                Double(dark) / (64 * 36))
     }
 }
 
@@ -315,13 +319,20 @@ struct Frame: Encodable {
     let has_table_hint: Bool
     let flat_bg_ratio, edge_density: Double
 
-    init(_ event: Event, appearances: [Appearance], blocks: [Block], layout: (flat: Double, edge: Double)) {
+    init(_ event: Event, appearances: [Appearance], blocks: [Block],
+         layout: (flat: Double, edge: Double, dark: Double), faces: Int = 0) {
         seq = event.seq
         file = event.file
         app = event.app
         self.appearances = appearances
         flat_bg_ratio = layout.flat
         edge_density = layout.edge
+        let allText = blocks.map(\.text).joined(separator: " ").lowercased()
+        let sharing = ["共有中", "画面共有中", "presenting", "sharing"].contains { allText.contains($0) }
+        let idleUI = !sharing && [
+            "ギャラリー", "ロビー", "待機中", "待機室", "他の参加者を待っています", "他のユーザーを待っています",
+            "waiting for others", "no one is sharing", "you're the only one",
+        ].contains { allText.contains($0) }
         let body = blocks.filter { (0.06..<0.94).contains($0.box.midY) }.sorted {
             $0.box.midY == $1.box.midY ? $0.box.minX < $1.box.minX : $0.box.midY > $1.box.midY
         }
@@ -329,12 +340,19 @@ struct Frame: Encodable {
         title_guess = body.first?.text ?? ""
         char_count = body.reduce(0) { $0 + $1.text.count }
         let cells = body.filter { $0.text.count <= 16 }
-        let numeric = cells.filter { $0.text.contains { $0.isNumber || "%％件".contains($0) } }
+        let numeric = cells.filter {
+            $0.text.contains { ("0"..."9").contains($0) || ("０"..."９").contains($0) || "%％件".contains($0) }
+        }
         let rows = Dictionary(grouping: cells) { Int(($0.box.midY * 40).rounded()) }
         let columns = Dictionary(grouping: cells) { Int(($0.box.minX * 30).rounded()) }
         has_table_hint = numeric.count >= 4 && numeric.count * 2 >= body.count ||
             rows.values.filter { $0.count >= 2 }.count >= 2 && columns.values.filter { $0.count >= 2 }.count >= 2
-        if has_table_hint {
+        let maxLine = body.map(\.text.count).max() ?? 0
+        let darkRoster = layout.dark >= 0.55 && !has_table_hint && char_count < 60 && maxLine <= 16 && layout.edge < 0.04
+        let staticCamera = faces >= 1 && !has_table_hint && char_count < 60
+        if idleUI || staticCamera || darkRoster {
+            kind = "camera_or_ui"
+        } else if has_table_hint {
             kind = "table"
         } else if char_count >= 40 || body.count >= 4 {
             kind = "text"
@@ -361,12 +379,14 @@ func recognize(_ url: URL, event: Event, appearances: [Appearance]) throws -> Fr
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.recognitionLanguages = ["ja-JP", "en-US"]
-    try VNImageRequestHandler(cgImage: image).perform([request])
+    let faceRequest = VNDetectFaceRectanglesRequest()
+    try VNImageRequestHandler(cgImage: image).perform([request, faceRequest])
     let blocks = (request.results ?? []).compactMap { observation -> Block? in
         guard let top = observation.topCandidates(1).first, top.confidence >= 0.5 else { return nil }
         return Block(text: top.string, box: observation.boundingBox)
     }
-    return try Frame(event, appearances: appearances, blocks: blocks, layout: Signature(image).layout)
+    return try Frame(event, appearances: appearances, blocks: blocks,
+                     layout: Signature(image).layout, faces: (faceRequest.results ?? []).count)
 }
 
 func checkIdle(_ state: URL) throws {
