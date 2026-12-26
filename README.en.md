@@ -10,9 +10,9 @@ scriba is a macOS CLI that records online meetings entirely on your Mac and tran
 
 It records the other participants and you on separate tracks and merges them into a time-ordered transcript labeled `[相手]` (them) and `[自分]` (you). It matches each recording against your calendar, adds the meeting title and project, and hands the transcript to the folder your notes app or summarizer reads.
 
-[![Demo of transcription, auto recording, and calendar matching](images/scriba-demo-ja.gif)](images/scriba-demo-ja.mp4)
+[![Demo of auto recording, transcription, slide capture, and calendar matching](images/scriba-demo-ja.gif)](images/scriba-demo-ja.mp4)
 
-*A product movie made with fictional meeting data (Japanese). Click to open the 24-second video with music.*
+*A product movie made with fictional meeting data (Japanese). Click to open the 26-second video with music.*
 
 ## Features
 
