@@ -24,6 +24,7 @@ It records the other participants and you on separate tracks and merges them int
 - **A dictionary that grows.** Proper nouns are passed as recognition hints, recurring misrecognitions are replaced, and boilerplate hallucinations are dropped. Past meetings can be rebuilt after you edit the dictionary.
 - **A viewer to read and fix.** A monochrome HTML viewer to read transcripts, edit the dictionary and settings, and pick a project to export to.
 - **Keeps what you say outside meetings.** With listening enabled, scriba keeps recording the default microphone and transcribes only the parts that contain speech. Audio without speech is deleted right away.
+- **Captures shared slides (opt-in).** Set `capture_screen = true` to watch the meeting window for slide changes with low overhead while recording, filter out idle or camera frames with Apple Vision after stopping, and export the kept JPEGs with a timestamp index (`.screens/`) beside the transcript.
 - **Keeps going.** A missing calendar or a failed voice detection never stops recording. Silence notifications, a forgotten-recording timeout (3 hours by default), and an automatic stop on no speech are built in.
 
 ## Example output
@@ -94,7 +95,7 @@ multi_output_device = "Multi-Output Device"
 device_mic = "External Microphone"   # only used with capture_mic = true
 ```
 
-Microphone permission is inherited from the app that launches scriba. Run it from an app that has microphone access, such as Raycast; launched from a terminal without it, scriba may silently record nothing.
+Microphone permission is inherited from the app that launches scriba. Run it from an app that has microphone access, such as Raycast; launched from a terminal without it, scriba may silently record nothing. If you enable shared-screen capture, grant Screen Recording permission to the same launching app.
 
 ## Usage
 
