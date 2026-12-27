@@ -4,9 +4,11 @@
 
 - macOS 14.2 以降 / Apple Silicon
 - [uv](https://docs.astral.sh/uv/)（文字起こしと VAD を別プロセスで呼ぶのに使う）
-- [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole)、[switchaudio-osx](https://github.com/deweller/switchaudio-osx)、ffmpeg
+- 音声を録音する場合は [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole)、[switchaudio-osx](https://github.com/deweller/switchaudio-osx)、ffmpeg
 
 ## セットアップ
+
+外部文字起こしだけを利用する場合は `uv tool install --editable .` を実行し、[外部文字起こしを取り込む](#外部文字起こしを取り込む) へ進む。下記の音声設定とモデルの準備は不要。
 
 ```bash
 brew install blackhole-2ch switchaudio-osx ffmpeg
@@ -25,12 +27,14 @@ Haas と発話検出用の Silero VAD は端末内で動く。`setup-model` は�
 ```bash
 scriba start                      # 録音開始（live: 逐次文字起こし）
 scriba start --mode record-only   # 録音のみ（stop後にまとめて文字起こし）
+scriba start --mode external      # 音声を録音せずセッションを開始
 scriba status                     # 状態確認（自動録音の有効/無効、未転送の件数も出す）
 scriba stop                       # 停止（残チャンクの文字起こしを待って完了通知）
 
 scriba setup-model                # Haas の実行ファイルと重みを事前に準備
 scriba transcribe <session-id>    # 未処理チャンクの一括文字起こし
 scriba transcribe --all
+scriba import <session-id|latest> [file] [--project <案件>]           # 外部文字起こしを取り込む
 scriba merge <session-id> [--until <分>] [--track system|mic|both]   # combined を作り直す
 scriba title <session-id|latest> <会議名>                             # 会議名を後から付ける
 scriba enrich <session-id|latest>                                    # 予定との照合をやり直す
@@ -61,6 +65,34 @@ scriba listen on | off | toggle   # 常時録音
 - Teams と Zoom のデスクトップ版、Chrome・Edge・ego lite の Teams と Google Meet に対応。現在の Space にある会議ウィンドウのうち、初回検出時に最大のものを選ぶ。別タブへの切り替え、最小化、別 Space への移動中は対象外。判定にはウィンドウ名を使うため、誤判定や短時間の表示の見逃しがあり得る。
 - **保存対象はウィンドウ全体**。参加者の映像や名前、会議内のチャットも含み得る。停止後に Apple Vision で文字を認識し、資料と推定した画像だけを転送する。分類は推定のため、カメラ映像や操作画面が転送対象に入る可能性がある。
 - 新しい録音と重なった場合は文字認識と転送を延期する。録音終了後の `scriba export <id> --project <案件>` で再試行できる。原本は不採用分も含めて保持する。`cleanup_target = "all"` の場合だけ、保持期間後にセッションごと削除する。
+
+## 外部文字起こしを取り込む
+
+会議中は scriba で画面だけを取得し、終了後に別のツールで作成した文字起こしを取り込める。音声の録音・出力デバイスの切り替え・無音による自動停止は行わない。常時録音は独立して動作する。
+
+1. 画面を保存する場合は[会議画面の設定](#会議画面も保存する)を確認し、`config.toml` の先頭に `capture_screen = true` を指定する。既定のままでは画面も取得しない。
+2. 会議開始時に `scriba start --mode external` を実行する。毎回使用する場合は `mode = "external"` を設定する。
+3. 会議終了時に `scriba stop` を実行する。画面の文字認識を実行し、外部文字起こしの取り込みを待つ。**既定では 60 秒未満のセッションを破棄する**。短時間でも保存する場合は開始前に `min_keep_sec = 0` を設定する。
+4. 外部文字起こしを次の形式の UTF-8 JSON に変換し、`scriba import latest meeting.json` で取り込む。別の会議を開始済みなら `latest` の位置に対象のセッション ID を指定する。
+
+```json
+{
+  "source": "demo",
+  "source_id": "meeting-1",
+  "started_at": "2026-12-01T09:00:00+09:00",
+  "title": "定例",
+  "organizer": "host@acme.example",
+  "segments": [
+    {"start": 1.5, "end": 3, "speaker": "司会", "text": "開始します。"},
+    {"start": 4, "speaker": "参加者", "text": "はい。"}
+  ]
+}
+```
+
+- `source`・`source_id` は取得元と文字起こしの ID を表す空でない文字列。`segments` は 1 件以上の配列で、各発話に開始秒 `start` と文字列 `text` が必要。秒数は 0 以上の数値とし、空白以外の発話を 1 件以上含める。`end`・`speaker` は任意。
+- `started_at` は外部文字起こしの経過 0 秒に対応する ISO 8601 日時。`Z` と時差指定に対応し、時差なしは Mac の現地時刻、項目省略時は画面と同時に開始したものとして扱う。先に開始した側を 0 秒として本文と転送先の画面索引をそろえる。
+- `title`・`organizer` は任意。予定が特定できない場合は既存の会議名を優先し、未設定なら入力の会議名を使う。本文は `scriba view` で閲覧でき、`scriba merge <session-id>` で置換辞書を再適用できる。音声チャンクの認識結果がある場合はそちらを優先する。
+- ファイル名を省略するか `-` を指定すると標準入力を読む。例として `scriba import latest - --project demo < meeting.json` は転送先の案件も指定する。転送には `export_dir` が必要。タイムアウト時は自動転送しない。転送済みのファイルは再取り込みで上書きしない。
 
 ## 自動録音
 
@@ -207,7 +239,7 @@ export_subdir = "transcript/{project}"   # 既定
 | `multi_output_device` | `複数出力装置` | 録音中に切り替える出力（英語の macOS では "Multi-Output Device"） |
 | `chunk_duration` | `120` | チャンク長（秒） |
 | `sample_rate` | `16000` | サンプリングレート（開けないデバイスは 48000 で録る） |
-| `mode` | `live` | `live`（逐次）\| `record-only` |
+| `mode` | `live` | `live`（逐次）\| `record-only`（録音のみ）\| `external`（音声録音なし） |
 | `model` | `haas-ja-v1.0:q4_k` | `haas-` か `cohere-transcribe-` で始まる名前は speech.cpp、それ以外は従来の mlx-whisper のモデル。Cohere は `cohere-transcribe-2.0:q4_k`（2B）か `cohere-transcribe-2.0-nano:q4_k`（Nano） |
 | `language` | `ja` | 文字起こしの言語 |
 | `transcribe_on_stop` | `true` | record-only の stop 時にまとめて文字起こしする |
@@ -277,6 +309,7 @@ Haas の用語には `word: Haas=ハース` の形で読みも指定できる。
     ├── screens/                 # slide-00001.jpg などの原本、events.jsonl、ocr.json
     └── transcripts/
         ├── system_000.json ...  # 認識結果（mic は .vad.json も）
+        ├── external.json        # 外部文字起こしの入力と時刻差
         └── yymmdd_hhmm[_会議名].txt   # combined（話者ラベル付きの最終テキスト）
 ```
 

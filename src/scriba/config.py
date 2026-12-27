@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 DEFAULT_BASE_DIR = "~/scriba"
+MODES = ("live", "record-only", "external")
 
 
 @dataclass
@@ -18,7 +19,7 @@ class Config:
     sample_rate: int = 16000
     multi_output_device: str = "複数出力装置"
     # F2: 文字起こし
-    mode: str = "live"  # live | record-only
+    mode: str = "live"
     model: str = "haas-ja-v1.0:q4_k"
     language: str = "ja"
     transcribe_on_stop: bool = True
@@ -61,8 +62,8 @@ class Config:
     listen_pause_on_battery: bool = False
     # セッションを置くフォルダ名。config.toml からは読まない（常時録音が for_listen で切り替える）
     sessions_name: str = "sessions"
-    enrich_organizations: dict = None  # type: ignore[assignment]
-    enrich_projects: list = None  # type: ignore[assignment]
+    enrich_organizations: dict = field(default_factory=dict)
+    enrich_projects: list = field(default_factory=list)
 
     @property
     def sessions_dir(self) -> Path:
@@ -96,19 +97,12 @@ def load() -> Config:
     base_dir = Path(os.environ.get("SCRIBA_HOME", DEFAULT_BASE_DIR)).expanduser()
     cfg_file = base_dir / "config.toml"
     values: dict = {}
-    enrich_orgs = {}
-    enrich_projects = []
     if cfg_file.exists():
         with open(cfg_file, "rb") as f:
             raw = tomllib.load(f)
         known = {f.name for f in fields(Config)}
         enrich = raw.pop("enrich", {})
-        enrich_orgs = enrich.get("organizations", {})
-        enrich_projects = enrich.get("projects", [])
         values = {k: v for k, v in raw.items() if k in known and k not in ("base_dir", "sessions_name")}
-    cfg = Config(base_dir=base_dir, **values)
-    if cfg.enrich_organizations is None:
-        cfg.enrich_organizations = enrich_orgs
-    if cfg.enrich_projects is None:
-        cfg.enrich_projects = enrich_projects
-    return cfg
+        values.setdefault("enrich_organizations", enrich.get("organizations", {}))
+        values.setdefault("enrich_projects", enrich.get("projects", []))
+    return Config(base_dir=base_dir, **values)

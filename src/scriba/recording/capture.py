@@ -12,9 +12,6 @@ import sys
 import threading
 import time
 
-import sounddevice as sd
-import soundfile as sf
-
 from scriba.recording import autostop
 from scriba.config import Config
 from scriba.notify import notify
@@ -54,7 +51,10 @@ class _Track:
         self.thread.start()
         print(f"[{self.name}] 録音開始: {self.device or '既定の入力'} @ {self.sr}Hz", flush=True)
 
-    def _open_stream(self, sr: int) -> sd.RawInputStream:
+    def _open_stream(self, sr: int):
+        # sounddevice は import だけで PortAudio を初期化する。
+        import sounddevice as sd
+
         return sd.RawInputStream(
             device=self.device, samplerate=sr, channels=1, dtype="int16",
             callback=self._callback,
@@ -66,6 +66,8 @@ class _Track:
         self.q.put(bytes(indata))
 
     def _writer(self) -> None:
+        import soundfile as sf
+
         chunk_frames = self.chunk_sec * self.sr
         while True:
             data = self.q.get()
@@ -114,17 +116,20 @@ class _Track:
             self.file = None
 
 
-def run(cfg: Config, session_id: str, use_mic: bool) -> None:
-    tracks = [_Track(cfg, session_id, "system", cfg.device_system)]
-    if use_mic:
-        tracks.append(_Track(cfg, session_id, "mic", cfg.device_mic))
-
+def run(cfg: Config, session_id: str, use_mic: bool, *, audio: bool = True) -> None:
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
 
     max_sec = cfg.max_recording_min * 60
+    if not audio:
+        if not stop.wait(max_sec):
+            (cfg.session_dir(session_id) / "timeout").touch()
+        return
 
+    tracks = [_Track(cfg, session_id, "system", cfg.device_system)]
+    if use_mic:
+        tracks.append(_Track(cfg, session_id, "mic", cfg.device_mic))
     for t in tracks:
         t.start()
     started = time.time()

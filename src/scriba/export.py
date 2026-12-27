@@ -52,7 +52,7 @@ def export_session(cfg: Config, session_id: str, project_override: str | None = 
             tmp = Path(staging) / "transcript.tmp"
             shutil.copy2(combined, tmp)
             # 転送先は .txt の出現を合図に処理を始める。
-            _publish_screens(session, dest_path)
+            _publish_screens(session, dest_path, meta.get("external", {}).get("offset_sec", 0.0))
             os.replace(tmp, dest_path)
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"警告: 転送を延期します: {e}", file=sys.stderr)
@@ -71,7 +71,7 @@ def export_session(cfg: Config, session_id: str, project_override: str | None = 
     return {"path": str(dest_path), "project": project}
 
 
-def _publish_screens(session: Path, transcript: Path) -> None:
+def _publish_screens(session: Path, transcript: Path, offset_sec: float = 0.0) -> None:
     directory = session / "screens"
     index = directory / "ocr.json"
     bundle = transcript.with_suffix(".screens")
@@ -86,6 +86,13 @@ def _publish_screens(session: Path, transcript: Path) -> None:
         name = frame["file"]
         if Path(name).name != name or Path(name).suffix != ".jpg" or (directory / name).is_symlink():
             raise ValueError("画面ファイル名が不正です")
+        if offset_sec < 0:
+            # 再試行でも原本を基準に補正し、Swift と同じく 1 時間以上も総分数で表す。
+            for appearance in frame["appearances"]:
+                for key in ("onset", "end"):
+                    appearance[f"{key}_sec"] -= offset_sec
+                    minutes, seconds = divmod(int(appearance[f"{key}_sec"]), 60)
+                    appearance[f"{key}_time"] = f"{minutes:02d}:{seconds:02d}"
     if bundle.exists():
         # 前回 .screens 確定後に中断した場合のみ、同じ組み合わせで再開する。
         if json.loads((bundle / "ocr.json").read_text(encoding="utf-8")) != data:

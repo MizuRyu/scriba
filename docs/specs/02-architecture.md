@@ -74,9 +74,19 @@
 └─────────────────────────────────────────────────┘
 ```
 
+## 外部文字起こし
+
+`external` では Audio Guard と文字起こしワーカーを起動しない。外部文字起こしの取得・形式変換は scriba の外で行う。[ADR-010](../adr/010-external-transcript-import.md)
+
+1. `start` は `record --no-audio` を起動する。`capture_screen = true` の場合、Swift が待機プロセスの PID を監視する。
+2. `stop` は待機プロセスを停止し、画面取得の終了後に Apple Vision で画面索引を作成する。
+3. `import` は外部文字起こしを検証し、入力と時刻差を `transcripts/external.json` に原子的に保存する。`meta.json` の `external` に `source`・`source_id`・`imported_at`・`offset_sec` を記録する。
+4. `merge_session` が combined を生成し、既存の予定照合・frontmatter・転送処理を利用する。画面索引の時刻補正は転送時のコピーに限定する。
+
 ## 状態管理
 
 - 録音プロセス・ワーカーの PID と切り替え前の出力デバイスを `{base_dir}/state.json` に保存
+- `external` は `record_pid` に待機プロセスの PID を保存し、`worker_pid`・`prev_output` は null。`meta.json` の `mode`・`model` は `external`、`tracks` は空配列
 - 会議画面の取得を開始した場合だけ `screen_pid` を追加する。Swift の常駐プロセスが録音 PID の終了を監視する
 - 録音中かどうかは state.json の有無 + 録音プロセスの生存確認で判定
 - セッション = 1回のstart〜stopを1セッションとして管理
@@ -98,7 +108,8 @@
 │       ├── transcripts/
 │       │   ├── system_000.json
 │       │   ├── mic_000.json / mic_000.vad.json
-│       │   └── yymmdd_hhmm[_会議名].txt  # combined。時刻順マージ（[自分]/[相手]ラベル付き）
+│       │   ├── external.json        # 外部文字起こしと時刻差
+│       │   └── yymmdd_hhmm[_会議名].txt  # combined。時刻順の本文
 │       └── meta.json                # セッション情報
 ├── listen/
 │   └── {session_id}/                # 常時録音。構成は sessions/ と同じで、mic トラックだけを持つ

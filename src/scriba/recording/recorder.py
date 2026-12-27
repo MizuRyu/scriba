@@ -13,7 +13,7 @@ from datetime import datetime
 from scriba import calendar, enrich, screen
 from scriba.recording import audio
 from scriba.transcription import transcriber
-from scriba.config import Config
+from scriba.config import MODES, Config
 from scriba.notify import notify
 
 STOP_FLAG = "stopping"
@@ -39,13 +39,16 @@ def start(cfg: Config, mode: str) -> str:
     if load_state(cfg):
         raise RecorderError("既に録音中です")
 
-    if not shutil.which("ffmpeg"):
+    if mode not in MODES:
+        raise RecorderError(f"未対応のモードです: {mode}")
+    external = mode == "external"
+    if not external and not shutil.which("ffmpeg"):
         # 録音はsounddeviceだが、mlx-whisperの音声読み込みにffmpegが必要
         raise RecorderError(
             "ffmpeg が見つかりません（Raycast等から起動した場合はPATHが通っていない可能性）"
         )
 
-    prev_output = audio.validate_and_switch(cfg)
+    prev_output = None if external else audio.validate_and_switch(cfg)
     # micの併録はliveかつcapture_mic=trueのときだけ
     use_mic = mode == "live" and cfg.capture_mic and audio.mic_available(cfg)
     if mode == "live" and cfg.capture_mic and not use_mic:
@@ -58,12 +61,15 @@ def start(cfg: Config, mode: str) -> str:
     (session / "transcripts").mkdir(exist_ok=True)
 
     cmd = [sys.executable, "-m", "scriba", "record", session_id]
-    if use_mic:
+    if external:
+        cmd.append("--no-audio")
+    elif use_mic:
         cmd.append("--mic")
     record_log = open(session / "record.log", "w")
     record = subprocess.Popen(cmd, stdout=record_log, stderr=record_log, start_new_session=True)
 
-    time.sleep(1.5)
+    if not external:
+        time.sleep(1.5)
     if record.poll() is not None:
         audio.restore_output(prev_output)
         log_tail = (session / "record.log").read_text(encoding="utf-8", errors="replace")[-500:]
@@ -84,8 +90,8 @@ def start(cfg: Config, mode: str) -> str:
         "started_at": datetime.now().isoformat(timespec="seconds"),
         "mode": mode,
         "chunk_duration": cfg.chunk_duration,
-        "model": cfg.model,
-        "tracks": ["system", "mic"] if use_mic else ["system"],
+        "model": "external" if external else cfg.model,
+        "tracks": [] if external else (["system", "mic"] if use_mic else ["system"]),
     }
     (session / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -118,7 +124,8 @@ def start(cfg: Config, mode: str) -> str:
                 state_file.seek(0)
                 state_file.write(json.dumps(state, ensure_ascii=False))
 
-    notify("Scriba", f"録音開始（{mode}）: {session_id}")
+    action = "セッション開始" if external else "録音開始"
+    notify("Scriba", f"{action}（{mode}）: {session_id}")
     return session_id
 
 
@@ -147,7 +154,8 @@ def stop(cfg: Config, only_session: str | None = None) -> str:
     screen.request_stop(session, state.get("screen_pid"))
     # SIGINTで録音プロセスに書き込み中チャンクを確定させる
     _terminate(state["record_pid"], sig=signal.SIGINT)
-    audio.restore_output(state.get("prev_output"))
+    if state["mode"] != "external":
+        audio.restore_output(state.get("prev_output"))
 
     unsaved = _unsaved_reason(cfg, state, session)
     if unsaved:
@@ -184,6 +192,8 @@ def stop(cfg: Config, only_session: str | None = None) -> str:
             notify("Scriba", "未処理の音声があります。文字起こしを再試行してください")
             raise RecorderError(f"未処理の音声があります。scriba transcribe {session_id} で再試行してください")
         notify("Scriba", "文字起こし完了")
+    elif state["mode"] == "external":
+        notify("Scriba", "セッション停止")
     else:
         notify("Scriba", "録音停止")
         if cfg.transcribe_on_stop:
@@ -192,6 +202,8 @@ def stop(cfg: Config, only_session: str | None = None) -> str:
             notify("Scriba", "文字起こし完了")
 
     screens_ready = screen.wait_stopped(session) and screen.finalize_session(cfg, session_id)
+    if state["mode"] == "external":
+        return session_id
     if timed_out:
         print("タイムアウト停止のため enrich/export をスキップしました。確認してから scriba enrich / scriba export を実行してください。")
     else:
@@ -323,7 +335,7 @@ def _release_state(cfg: Config, session_id: str) -> None:
 
 def _unsaved_reason(cfg: Config, state: dict, session: Path) -> tuple[str, str] | None:
     """保存せずに破棄するセッションなら、その（通知, エラー）の文言。"""
-    if not list((session / "chunks").glob("*.wav")):
+    if state.get("mode") != "external" and not list((session / "chunks").glob("*.wav")):
         return "音声が録音できませんでした（セッション破棄）", "音声が録音できませんでした。セッションを破棄しました"
     # 待機画面だけや、誤って入った会議の録音
     recorded_sec = (_ended_at(session) - datetime.fromisoformat(state["started_at"])).total_seconds()

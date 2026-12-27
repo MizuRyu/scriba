@@ -1,14 +1,16 @@
 """文字起こし: Haas / mlx-whisper 呼び出し、2トラックのマージ、パフォーマンスログ。"""
 
 import json
+import math
 import os
 import re
 import subprocess
 import time
 import wave
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
+from scriba import calendar, enrich, export, screen
 from scriba.transcription import dictionary, haas, vad
 from scriba.config import Config
 
@@ -138,8 +140,130 @@ def transcribe_chunk(cfg: Config, session_id: str, wav: Path) -> dict:
     return entry
 
 
+def _validate_external(payload: dict) -> None:
+    if not isinstance(payload, dict):
+        raise ValueError("JSON オブジェクトが必要です")
+    for key in ("source", "source_id"):
+        if not isinstance(payload.get(key), str) or not payload[key].strip():
+            raise ValueError(f"{key} に空でない文字列が必要です")
+    for key in ("started_at", "title", "organizer"):
+        if key in payload and not isinstance(payload[key], str):
+            raise ValueError(f"{key} は文字列で指定してください")
+    segments = payload.get("segments")
+    if not isinstance(segments, list) or not segments:
+        raise ValueError("segments に 1 件以上の発話が必要です")
+    for i, seg in enumerate(segments):
+        if not isinstance(seg, dict) or not isinstance(seg.get("text"), str):
+            raise ValueError(f"segments[{i}].text に文字列が必要です")
+        if not isinstance(seg.get("speaker", ""), str):
+            raise ValueError(f"segments[{i}].speaker は文字列で指定してください")
+        for key in ("start", "end"):
+            if key == "end" and key not in seg:
+                continue
+            value = seg.get(key)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"segments[{i}].{key} に 0 以上の数値が必要です")
+    if not any(seg["text"].strip() for seg in segments):
+        raise ValueError("空白以外の発話がありません")
+
+
+def _match_external(cfg: Config, meta: dict, payload: dict) -> None:
+    start = datetime.fromisoformat(meta["started_at"])
+    result = enrich.match_event(calendar.load_events(cfg, start), start)
+    if result["match"] == "exact":
+        meta["enrich"] = result["event"]
+        meta["title"] = meta.get("title") or result["event"]["subject"]
+        return
+
+    title = meta.get("title", "").strip() or payload.get("title", "").strip()
+    if not title:
+        return
+    end = datetime.fromisoformat(meta.get("stopped_at", meta["started_at"]))
+    meta["title"] = title
+    meta["enrich"] = {
+        "id": payload["source_id"], "subject": title,
+        "start": start.astimezone(timezone.utc).replace(tzinfo=None).isoformat(),
+        "end": end.astimezone(timezone.utc).replace(tzinfo=None).isoformat(),
+        "organizer": payload.get("organizer", ""), "showAs": "busy",
+    }
+
+
+def import_external(cfg: Config, session_id: str, payload: dict, *, project_override: str | None = None) -> dict:
+    """外部文字起こしの時刻を画面と照合し、再マージ可能な形で保存する。"""
+    from scriba.recording import recorder
+
+    session = cfg.session_dir(session_id)
+    meta_file = session / "meta.json"
+    if session.name != session_id or session_id == ".." or not meta_file.is_file():
+        raise recorder.RecorderError(f"セッションが見つかりません: {session_id}")
+    state = recorder.load_state(cfg)
+    if state and state["session_id"] == session_id:
+        raise recorder.RecorderError("録音中のセッションには取り込めません")
+
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        _validate_external(payload)
+        origin = screen._origin(session, meta["started_at"])
+        start = datetime.fromisoformat(payload["started_at"]).timestamp() if "started_at" in payload else origin
+        offset = start - origin
+        if not meta.get("enrich"):
+            _match_external(cfg, meta, payload)
+    except (ValueError, OverflowError, OSError, KeyError, TypeError) as e:
+        raise recorder.RecorderError(f"外部文字起こしの取り込みに失敗しました: {e}") from e
+
+    meta["external"] = {
+        "source": payload["source"], "source_id": payload["source_id"],
+        "imported_at": datetime.now().isoformat(timespec="seconds"), "offset_sec": offset,
+    }
+    out_dir = session / "transcripts"
+    out_dir.mkdir(exist_ok=True)
+    try:
+        enrich.write_meta(out_dir / "external.json", {**payload, "offset_sec": offset})
+    except UnicodeEncodeError as e:
+        raise recorder.RecorderError("外部文字起こしに UTF-8 で保存できない文字があります") from e
+    enrich.write_meta(meta_file, meta)
+    combined = merge_session(cfg, session_id)
+    enrich.enrich_session(cfg, session_id)
+    exported = None
+    # 待機プロセスが先に終了すると stop がフラグを消費していない場合がある。
+    if meta.get("stopped_reason") != "timeout" and not (session / "timeout").exists():
+        exported = export.export_session(cfg, session_id, project_override=project_override)
+    export.notify_unexported(cfg)
+    return {"path": str(combined), "offset_sec": offset, "export": exported}
+
+
+def _external_lines(
+    path: Path, dic: dictionary.Dictionary, chunk_duration: int, until_sec: float | None,
+) -> list[str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    delta = max(0.0, data.get("offset_sec", 0.0))
+    segments = sorted(data["segments"], key=lambda seg: seg["start"])
+    has_speakers = any(seg.get("speaker", "").strip() for seg in segments)
+    lines = []
+    current = previous = None
+    for seg in segments:
+        start = seg["start"] + delta
+        if until_sec is not None and start >= until_sec:
+            break
+        text = _trim_repeated_phrases(dic.apply_replacements(seg["text"].strip()))
+        if not text:
+            continue
+        speaker = seg.get("speaker", "").strip() or "不明"
+        norm = dictionary.normalize_filter(text)
+        if norm and previous == (speaker, norm):
+            continue
+        previous = (speaker, norm)
+        marker = speaker if has_speakers else int(start // chunk_duration)
+        if marker != current:
+            current = marker
+            heading = _fmt_time(start)
+            lines.extend(["", f"{heading} [{speaker}]" if has_speakers else heading])
+        lines.append(text)
+    return lines
+
+
 def merge_session(cfg: Config, session_id: str, until_sec: float | None = None, only_tracks: set[str] | None = None) -> Path:
-    """system/micトラックのJSONをタイムスタンプで時刻順にマージし combined ファイルを生成。
+    """チャンク JSON または外部文字起こしを時刻順にマージし combined ファイルを生成。
 
     combined は「フィルタ・置換辞書を適用済みの正データ」1本のみとする。
     raw（無加工）の別ファイルは作らない。生データはチャンクごとの
@@ -157,10 +281,12 @@ def merge_session(cfg: Config, session_id: str, until_sec: float | None = None, 
     segments = []  # (global_start, track, chunk_idx, text)
     tracks = set()
     filtered = 0
+    has_chunks = False
     for json_file in sorted(out_dir.glob("*.json")):
         m = CHUNK_RE.match(json_file.stem)
         if not m:
             continue
+        has_chunks = True
         track, idx = canonical_track(m.group(1)), int(m.group(2))
         if only_tracks and track not in only_tracks:
             continue
@@ -178,6 +304,13 @@ def merge_session(cfg: Config, session_id: str, until_sec: float | None = None, 
                 filtered += 1
                 continue
             segments.append((start, track, idx, text))
+    if not has_chunks:
+        external = out_dir / "external.json"
+        if not external.is_file():
+            raise ValueError("文字起こしの JSON がありません")
+        lines = _external_lines(external, dic, cfg.chunk_duration, until_sec)
+        return _write_combined(cfg, session_id, lines)
+
     segments.sort(key=lambda s: s[0])
     if filtered:
         print(f"フィルタ除去: {filtered}セグメント")
@@ -220,6 +353,11 @@ def merge_session(cfg: Config, session_id: str, until_sec: float | None = None, 
             lines.append(heading)
         lines.append(text)
 
+    return _write_combined(cfg, session_id, lines)
+
+
+def _write_combined(cfg: Config, session_id: str, lines: list[str]) -> Path:
+    out_dir = cfg.session_dir(session_id) / "transcripts"
     # enrich が付けた frontmatter は本文の再生成で失わないよう引き継ぐ
     frontmatter = _existing_frontmatter(cfg, session_id)
 

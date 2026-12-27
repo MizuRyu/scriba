@@ -1,10 +1,11 @@
-"""scriba CLI: start / stop / status / transcribe / merge / title / enrich / view / dict / cleanup / watch / listen / worker"""
+"""scriba CLI: start / stop / status / transcribe / import / merge / title / enrich / view / dict / cleanup / watch / listen / worker"""
 
 import argparse
 import json
 import subprocess
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from scriba import calendar, config, enrich, export
 from scriba.recording import audio, recorder
@@ -17,7 +18,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_start = sub.add_parser("start", help="録音開始")
-    p_start.add_argument("--mode", choices=["live", "record-only"], default=None)
+    p_start.add_argument("--mode", choices=config.MODES, default=None)
 
     p_stop = sub.add_parser("stop", help="録音停止")
     # 内部用（自動停止）: 録音中がこのセッションのときだけ止める
@@ -29,6 +30,11 @@ def main() -> None:
     p_tr = sub.add_parser("transcribe", help="未処理チャンクの一括文字起こし")
     p_tr.add_argument("session", nargs="?", help="セッションID（省略時は--allが必要）")
     p_tr.add_argument("--all", action="store_true", help="全未処理セッションを処理")
+
+    p_import = sub.add_parser("import", help="停止済みセッションに外部文字起こしを取り込む")
+    p_import.add_argument("session", help="セッションID または latest")
+    p_import.add_argument("file", nargs="?", default="-", help="UTF-8 JSON（省略時・- は標準入力）")
+    p_import.add_argument("--project", help="転送する案件名を指定")
 
     sub.add_parser("setup-model", help="speech.cpp の実行ファイルと設定中のモデルを事前に取得・検証")
 
@@ -74,6 +80,7 @@ def main() -> None:
     p_record = sub.add_parser("record")  # 内部用（sounddevice録音プロセス）
     p_record.add_argument("session")
     p_record.add_argument("--mic", action="store_true")
+    p_record.add_argument("--no-audio", action="store_true")
 
     args = parser.parse_args()
     cfg = config.load()
@@ -90,7 +97,7 @@ def _resolve_session(cfg, session: str) -> str:
     """latest なら最新セッション（録音中ならそれ）を返す。それ以外はそのまま。"""
     if session != "latest":
         return session
-    st = recorder.status(cfg)
+    st = recorder.load_state(cfg)
     if st:
         return st["session_id"]
     sessions = (
@@ -164,7 +171,8 @@ def _dispatch(args, cfg) -> None:
             print(f"クリーンアップ: {r}")
         mode = args.mode or cfg.mode
         session_id = recorder.start(cfg, mode)
-        print(f"録音開始（{mode}）: {session_id}")
+        action = "セッション開始" if mode == "external" else "録音開始"
+        print(f"{action}（{mode}）: {session_id}")
         print("停止: scriba stop")
 
     elif args.command == "stop":
@@ -213,13 +221,32 @@ def _dispatch(args, cfg) -> None:
             total += transcriber.transcribe_session(cfg, sid)
         print(f"完了: {total}チャンク処理")
 
+    elif args.command == "import":
+        sid = _resolve_session(cfg, args.session)
+        try:
+            if args.file == "-":
+                stream = getattr(sys.stdin, "buffer", sys.stdin)
+                data = stream.read()
+                payload = json.loads(data.decode("utf-8") if isinstance(data, bytes) else data)
+            else:
+                payload = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise recorder.RecorderError(f"外部文字起こしの JSON を読めません: {e}") from e
+        result = transcriber.import_external(cfg, sid, payload, project_override=args.project)
+        print(f"取り込み: {result['path']}")
+        if result["export"] and result["export"].get("path"):
+            print(f"転送: {result['export']['path']}")
+
     elif args.command == "merge":
         if not cfg.session_dir(args.session).exists():
             print(f"セッションが見つかりません: {args.session}", file=sys.stderr)
             sys.exit(1)
         until_sec = args.until * 60 if args.until is not None else None
         only_tracks = None if args.track == "both" else {args.track}
-        combined = transcriber.merge_session(cfg, args.session, until_sec=until_sec, only_tracks=only_tracks)
+        try:
+            combined = transcriber.merge_session(cfg, args.session, until_sec=until_sec, only_tracks=only_tracks)
+        except ValueError as e:
+            raise recorder.RecorderError(str(e)) from e
         print(f"再生成: {combined}")
 
     elif args.command == "title":
@@ -340,4 +367,4 @@ def _dispatch(args, cfg) -> None:
     elif args.command == "record":
         from scriba.recording import capture
 
-        capture.run(cfg, args.session, args.mic)
+        capture.run(cfg, args.session, args.mic, audio=not args.no_audio)

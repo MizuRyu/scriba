@@ -450,9 +450,9 @@ def generate(cfg: Config) -> Path:
     template = _static_template()
     js = _app_js()
 
-    html = template.replace("__CSS__", style).replace(
-        "__APP_JS__", js.replace("__DATA__", json.dumps(data, ensure_ascii=False))
-    )
+    # 外部文字起こしに含まれる </script> で埋め込みスクリプトを終了させない。
+    embedded = json.dumps(data, ensure_ascii=False).replace("<", r"\u003c")
+    html = template.replace("__CSS__", style).replace("__APP_JS__", js.replace("__DATA__", embedded))
     out.write_text(html, encoding="utf-8")
     return out
 
