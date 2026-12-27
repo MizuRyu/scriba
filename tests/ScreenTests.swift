@@ -28,12 +28,16 @@ private func testWindows() throws {
       {"id":17,"bundle":"com.citrolabs.ego.lite","title":"Gmail - 受信トレイ","width":1100,"height":700},
       {"id":18,"bundle":"com.citrolabs.ego.lite","title":"定例会議 | Microsoft Teams","width":479,"height":270},
       {"id":19,"bundle":"com.citrolabs.ego.lite","title":"定例会議 | Microsoft Teams","width":480,"height":269},
-      {"id":20,"bundle":"com.citrolabs.ego.lite","title":"Meet - Demo","width":480,"height":270}
+      {"id":20,"bundle":"com.citrolabs.ego.lite","title":"Meet - Demo","width":480,"height":270},
+      {"id":21,"bundle":"com.microsoft.teams2","title":"Demo | Acme | user@acme.example","width":1280,"height":720},
+      {"id":22,"bundle":"com.microsoft.teams2","title":"Calendar | Acme | user@acme.example","width":1600,"height":900},
+      {"id":23,"bundle":"com.microsoft.teams2","title":"チャット | Demo | Acme | user@acme.example","width":1600,"height":900},
+      {"id":24,"bundle":"com.microsoft.teams2","title":"Microsoft Teams","width":1600,"height":900}
     ]
     """
     let windows = try JSONDecoder().decode([Window].self, from: Data(json.utf8))
     let expected: [String?] = [nil,"teams",nil,"teams","teams","meet","meet","teams",nil,"zoom",nil,nil,nil,nil,nil,
-                               "teams",nil,nil,nil,"meet"]
+                               "teams",nil,nil,nil,"meet","teams",nil,nil,nil]
     try check(windows.count == expected.count, "fixture count")
     for (w, app) in zip(windows, expected) {
         try check((w.eligible ? w.app : nil) == app, "window \(w.id)")

@@ -24,9 +24,16 @@ struct Window: Decodable {
         func call() -> Bool {
             t.hasPrefix("call ") || has(["meeting", "会議", "通話", " call", "定例", "ミーティング"])
         }
+        func teamsSuffix() -> Bool {
+            let parts = t.components(separatedBy: " | ")
+            return parts.count > 1 && (
+                parts.last == "microsoft teams" ||
+                parts.last?.contains("@") == true
+            )
+        }
         switch bundle {
         case "com.microsoft.teams", "com.microsoft.teams2":
-            return !mainWindow() && (call() || t.hasSuffix(" | microsoft teams")) ? "teams" : nil
+            return !mainWindow() && (call() || teamsSuffix()) ? "teams" : nil
         case "com.google.Chrome", "com.microsoft.edgemac", "com.citrolabs.ego.lite":
             if ["google meet - ", "meet.google.com/", "meet - ", "meet – ", "meet − "].contains(where: t.hasPrefix)
                 || t.hasSuffix(" - google meet") { return "meet" }
