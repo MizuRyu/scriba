@@ -109,7 +109,8 @@ def _start(cfg: Config) -> None:
     print("会議を検知。録音を開始", flush=True)
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "scriba", "start"], capture_output=True, text=True, timeout=120,
+            [sys.executable, "-m", "scriba", "start"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
         )
         print(result.stdout + result.stderr, flush=True)
         failed = result.returncode != 0
@@ -129,7 +130,7 @@ def _stop(cfg: Config, session_id: str) -> subprocess.Popen:
     # stop は後処理まで長くかかるので待たない（次の会議の開始を遅らせない）
     return subprocess.Popen(
         [sys.executable, "-m", "scriba", "stop", "--only-session", session_id],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
     )
 
 
@@ -156,7 +157,8 @@ def enable(cfg: Config) -> bool:
     cfg.logs_dir.mkdir(parents=True, exist_ok=True)
     log = open(cfg.logs_dir / "watch.log", "a")
     proc = subprocess.Popen(
-        [sys.executable, "-m", "scriba", "watch", "run"], stdout=log, stderr=log, start_new_session=True,
+        [sys.executable, "-m", "scriba", "watch", "run"],
+        stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
     )
     _pid_file(cfg).write_text(json.dumps({"pid": proc.pid}), encoding="utf-8")
     notify("Scriba", "自動録音を有効にしました（会議の開始・終了で録音を開始・停止）")

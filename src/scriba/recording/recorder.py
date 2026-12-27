@@ -66,7 +66,7 @@ def start(cfg: Config, mode: str) -> str:
     elif use_mic:
         cmd.append("--mic")
     record_log = open(session / "record.log", "w")
-    record = subprocess.Popen(cmd, stdout=record_log, stderr=record_log, start_new_session=True)
+    record = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=record_log, stderr=record_log, start_new_session=True)
 
     if not external:
         time.sleep(1.5)
@@ -81,7 +81,7 @@ def start(cfg: Config, mode: str) -> str:
         worker_log = open(session / "worker.log", "w")
         worker = subprocess.Popen(
             [sys.executable, "-m", "scriba", "worker", session_id],
-            stdout=worker_log, stderr=worker_log, start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=worker_log, stderr=worker_log, start_new_session=True,
         )
         worker_pid = worker.pid
 

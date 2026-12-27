@@ -139,5 +139,38 @@ def test_enable_sends_errors_to_the_same_log(cfg, monkeypatch):
 
     watch.enable(cfg)
 
+    assert launched["stdin"] is subprocess.DEVNULL  # 親 PTY 切断後の EBADF を防ぐ
     assert launched["stdout"].name == str(cfg.logs_dir / "watch.log")
     assert launched["stderr"] is launched["stdout"]  # トレースバックも watch.log に残す
+
+
+def test_watch_child_commands_detach_stdin(cfg, monkeypatch):
+    """親の標準入力が失われても start / stop の子プロセスが EBADF で落ちない。"""
+    seen = {}
+
+    class _Completed:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    class _Proc:
+        pid = 4243
+
+    def fake_run(cmd, **kwargs):
+        seen["start"] = kwargs
+        return _Completed()
+
+    def fake_popen(cmd, **kwargs):
+        seen["stop"] = kwargs
+        return _Proc()
+
+    (cfg.sessions_dir / "s1").mkdir(parents=True)
+    monkeypatch.setattr(watch.recorder, "load_state", lambda cfg: None)
+    monkeypatch.setattr(watch.subprocess, "run", fake_run)
+    monkeypatch.setattr(watch.subprocess, "Popen", fake_popen)
+
+    watch._start(cfg)
+    watch._stop(cfg, "s1")
+
+    assert seen["start"]["stdin"] is subprocess.DEVNULL
+    assert seen["stop"]["stdin"] is subprocess.DEVNULL

@@ -53,7 +53,7 @@ def start_process(cfg: Config, session: Path, record: subprocess.Popen, started_
                 str(binary), "watch", "--dir", str(directory), "--record-pid", str(record.pid),
                 "--start", str(_origin(session, started_at)), "--interval", str(cfg.screen_interval),
                 "--max-frames", str(cfg.screen_max_frames),
-            ], stdout=log, stderr=log, start_new_session=True).pid
+            ], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True).pid
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         print(f"警告: 画面取得を開始できませんでした。音声録音を継続します: {e}", file=sys.stderr)
         return None
@@ -126,7 +126,7 @@ def finalize_session(cfg: Config, session_id: str) -> bool:
             subprocess.run([
                 str(prepare_binary(cfg.base_dir)), "ocr", "--dir", str(directory),
                 "--duration", str(max(0.0, duration)),
-            ], check=True, timeout=900, stdout=log, stderr=log)
+            ], stdin=subprocess.DEVNULL, check=True, timeout=900, stdout=log, stderr=log)
         return index.is_file()
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
         print(f"警告: 画面の文字認識と転送を延期します: {e}", file=sys.stderr)

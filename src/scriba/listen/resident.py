@@ -227,7 +227,8 @@ def enable(cfg: Config) -> bool:
     # why not 起動前に listen.json を消す: listen on が重なると、先に起動した常駐の記録を消しうる。
     # その後こちらの起動が失敗すると、先の常駐は status に出ず、listen off でも止められない
     proc = subprocess.Popen(
-        [sys.executable, "-m", "scriba", "listen", "run"], stdout=log, stderr=log, start_new_session=True,
+        [sys.executable, "-m", "scriba", "listen", "run"],
+        stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
         env={**os.environ, LAUNCH_ENV: launch},
     )
     _pid_file(cfg).write_text(json.dumps({"pid": proc.pid, "id": launch}), encoding="utf-8")
