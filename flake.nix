@@ -20,7 +20,8 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
-          default = pkgs.mkShell {
+          # 画面取得用の swiftc はホストの SDK と組み合わせる。
+          default = pkgs.mkShellNoCC {
             packages = [
               pkgs.uv
               pkgs.just
