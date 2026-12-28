@@ -1,6 +1,8 @@
 """設定ファイル（{base_dir}/config.toml）の読み込み。"""
 
 import os
+import re
+import tempfile
 import tomllib
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -106,3 +108,49 @@ def load() -> Config:
         values.setdefault("enrich_organizations", enrich.get("organizations", {}))
         values.setdefault("enrich_projects", enrich.get("projects", []))
     return Config(base_dir=base_dir, **values)
+
+
+_MODE_LINE = re.compile(r'^([ \t]*mode[ \t]*=[ \t]*)(?:"[^"]*"|\x27[^\x27]*\x27)([ \t]*(?:#.*)?)$')
+
+
+def set_mode(base_dir: Path, mode: str) -> str:
+    """config.toml のトップレベル mode を原子的に更新する（コメントと他設定を保持）。"""
+    if mode not in MODES:
+        raise ValueError(f"未対応のモードです: {mode}")
+    base_dir.mkdir(parents=True, exist_ok=True)
+    cfg_file = base_dir / "config.toml"
+    lines = cfg_file.read_text(encoding="utf-8").splitlines(keepends=True) if cfg_file.exists() else []
+    replaced = False
+    section_idx: int | None = None
+    for i, raw in enumerate(lines):
+        if raw.lstrip().startswith("["):
+            section_idx = i
+            break
+        body = raw.rstrip("\r\n")
+        eol = raw[len(body):] or "\n"
+        m = _MODE_LINE.match(body)
+        if m:
+            lines[i] = f'{m.group(1)}"{mode}"{m.group(2)}{eol}'
+            replaced = True
+            break
+    if not replaced:
+        entry = f'mode = "{mode}"\n'
+        if section_idx is not None:
+            lines.insert(section_idx, entry)
+        else:
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines.append(entry)
+    updated = "".join(lines)
+    if tomllib.loads(updated).get("mode") != mode:
+        raise ValueError("config.toml の mode 更新後の検証に失敗しました")
+    fd, tmp_name = tempfile.mkstemp(prefix=".config.", suffix=".toml", dir=base_dir)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(updated)
+        os.replace(tmp_path, cfg_file)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return mode

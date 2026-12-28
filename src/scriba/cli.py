@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from scriba import calendar, config, enrich, export
+from scriba.notify import notify
 from scriba.recording import audio, recorder
 from scriba.transcription import dictionary, haas, transcriber
 from scriba.viewer import render, server
@@ -26,6 +27,9 @@ def main() -> None:
 
     p_status = sub.add_parser("status", help="状態表示")
     p_status.add_argument("--quiet", action="store_true", help="録音中なら終了コード0、それ以外は1")
+
+    p_mode = sub.add_parser("mode", help="既定の録音モードを表示・切替")
+    p_mode.add_argument("value", nargs="?", choices=[*config.MODES, "toggle"], help="live / external / record-only / toggle（external⇄live）")
 
     p_tr = sub.add_parser("transcribe", help="未処理チャンクの一括文字起こし")
     p_tr.add_argument("session", nargs="?", help="セッションID（省略時は--allが必要）")
@@ -87,7 +91,10 @@ def main() -> None:
     cfg.base_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        _dispatch(args, cfg)
+        if args.command == "mode":
+            _mode(cfg, args.value)
+        else:
+            _dispatch(args, cfg)
     except (recorder.RecorderError, audio.AudioGuardError, haas.HaasError) as e:
         print(f"エラー: {e}", file=sys.stderr)
         sys.exit(1)
@@ -156,6 +163,20 @@ def _listen(cfg, action: str) -> None:
         print("常時録音: 開始しました" if resident.enable(cfg) else "常時録音: 既に動いています")
     else:
         print("常時録音: 停止しました" if resident.disable(cfg) else "常時録音: 既に止まっています")
+
+
+_MODE_LABELS = {"live": "ローカル録音", "external": "外部文字起こし", "record-only": "録音のみ"}
+
+
+def _mode(cfg: config.Config, value: str | None) -> None:
+    if value is None:
+        print(cfg.mode)
+        return
+    target = ("live" if cfg.mode == "external" else "external") if value == "toggle" else value
+    config.set_mode(cfg.base_dir, target)
+    label = _MODE_LABELS[target]
+    notify("Scriba", f"モードを {target}（{label}）に切り替えました")
+    print(f"{target}（{label}）")
 
 
 def _dispatch(args, cfg) -> None:

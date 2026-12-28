@@ -29,6 +29,7 @@ scriba start                      # 録音開始（live: 逐次文字起こし�
 scriba start --mode record-only   # 録音のみ（stop後にまとめて文字起こし）
 scriba start --mode external      # 音声を録音せずセッションを開始
 scriba status                     # 状態確認（自動録音の有効/無効、未転送の件数も出す）
+scriba mode [live|external|toggle] # 既定の録音モードを確認・切替（toggle は external⇄live）
 scriba stop                       # 停止（残チャンクの文字起こしを待って完了通知）
 
 scriba setup-model                # Haas の実行ファイルと重みを事前に準備
@@ -182,6 +183,7 @@ listen_pause_on_battery = true
 | `toggle-scriba.sh` | 録音の開始・停止 |
 | `toggle-scriba-record-only.sh` | record-only での開始・停止 |
 | `toggle-scriba-watch.sh` | 自動録音の有効・無効 |
+| `toggle-scriba-mode.sh` | 録音モード（external ⇄ live）の切替 |
 | `toggle-scriba-listen.sh` | 常時録音の開始・停止 |
 | `scriba-status.sh` / `scriba-view.sh` / `scriba-serve.sh` | 状態、ビューア |
 
